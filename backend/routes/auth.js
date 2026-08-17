@@ -4,6 +4,27 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const rateLimit = require('express-rate-limit');
 const User = require('../models/User');
+const AdminWhitelist = require('../models/AdminWhitelist');
+
+// ─── SEED DEFAULT ADMIN WHITELIST ─────────────────────────────────────────────
+const DEFAULT_ADMIN_EMAILS = [
+  'ritesh.kumar@eq.iitr.ac.in',
+  'anant_s@eq.iitr.ac.in',
+  'federico.pisano@ngi.no',
+];
+
+async function seedWhitelist() {
+  try {
+    for (const email of DEFAULT_ADMIN_EMAILS) {
+      await AdminWhitelist.findOneAndUpdate(
+        { email: email.toLowerCase() },
+        { email: email.toLowerCase(), note: 'Default system admin' },
+        { upsert: true, new: true }
+      );
+    }
+  } catch (e) { console.error('Whitelist seed error:', e.message); }
+}
+seedWhitelist();
 const { protect } = require('../middleware/auth');
 const { encrypt } = require('../utils/encryption');
 const { sendMail, verifySmtp } = require('../utils/email');
@@ -34,7 +55,7 @@ async function sendOtpEmail(toUser, otp, purpose = 'Password Reset') {
   // Use the user's own SMTP if they have one configured (works even when logged out)
   // This is critical — if they're an admin with Gmail SMTP, use that instead of system SMTP
   const smtpUser = toUser.smtpUser && toUser.smtpPassEncrypted ? toUser : null;
-  await sendMail(smtpUser, { to: toUser.email, subject: `Your MeetSync OTP: ${otp}`, html });
+  await sendMail(smtpUser, { to: toUser.email, subject: `Your MeetSync OTP: ${otp}`, html, allowFallback: true });
 }
 
 // ─── REGISTER ────────────────────────────────────────────────────────────────
@@ -43,6 +64,16 @@ router.post('/register', authLimiter, async (req, res) => {
   try {
     if (!name || !email || !password || !role) return res.status(400).json({ message: 'All fields required' });
     if (!['admin', 'participant'].includes(role)) return res.status(400).json({ message: 'Invalid role' });
+
+    // ── WHITELIST CHECK: only approved emails can register as admin ────────
+    if (role === 'admin') {
+      const allowed = await AdminWhitelist.findOne({ email: email.toLowerCase().trim() });
+      if (!allowed) {
+        return res.status(403).json({
+          message: 'This email is not authorised to create an Admin account. Please register as a Participant, or contact an existing admin to grant you access.'
+        });
+      }
+    }
 
     // Check: same email + same role already exists
     const existingUser = await User.findOne({ email, role });
@@ -77,25 +108,78 @@ router.post('/register', authLimiter, async (req, res) => {
 // ─── LOGIN ────────────────────────────────────────────────────────────────────
 router.post('/login', authLimiter, async (req, res) => {
   const { email, password, role } = req.body;
+
+  console.log("\n========== LOGIN ==========");
+  console.log("Email :", email);
+  console.log("Role  :", role);
+
   try {
-    if (!email || !password) return res.status(400).json({ message: 'Email and password required' });
-    // Find by email + role — same email can have both admin and participant accounts
+
+    if (!email || !password) {
+      return res.status(400).json({
+        message: "Email and password required"
+      });
+    }
+
     const user = role
       ? await User.findOne({ email, role })
       : await User.findOne({ email });
-    if (!user || !(await user.matchPassword(password))) return res.status(401).json({ message: 'Invalid email or password' });
-    user.lastLoginAt = new Date();
-    if (user.isFirstLogin) user.isFirstLogin = false;
-    await user.save({ validateBeforeSave: false });
-    res.json({ ...user.toSafeObject(), token: generateToken(user._id), mustChangePassword: user.mustChangePassword || false });
-  } catch (err) { res.status(500).json({ message: err.message }); }
-});
 
+    console.log("User Found :", !!user);
+
+    if (!user) {
+      return res.status(401).json({
+        message: "User not found"
+      });
+    }
+
+    console.log("Database Email :", user.email);
+    console.log("Database Role  :", user.role);
+
+    const match = await user.matchPassword(password);
+
+    console.log("Password Match :", match);
+
+    if (!match) {
+      return res.status(401).json({
+        message: "Password incorrect"
+      });
+    }
+
+    user.lastLoginAt = new Date();
+
+    if (user.isFirstLogin)
+        user.isFirstLogin = false;
+
+    await user.save({ validateBeforeSave: false });
+
+    res.json({
+        ...user.toSafeObject(),
+        token: generateToken(user._id),
+        mustChangePassword: user.mustChangePassword || false
+    });
+
+  } catch (err) {
+      console.log(err);
+      res.status(500).json({
+          message: err.message
+      });
+  }
+});
 // ─── FORGOT PASSWORD — Step 1: Send OTP to email ─────────────────────────────
 router.post('/forgot-password', authLimiter, async (req, res) => {
-  const { email } = req.body;
+  const { email, role } = req.body;
+
+if (!role) {
+    return res.status(400).json({
+        message: "Please select whether you are an Admin or Participant."
+    });
+}
   try {
-    const user = await User.findOne({ email });
+    const user = await User.findOne({
+    email,
+    role
+});
     // Always return success to prevent email enumeration
     if (!user) return res.json({ message: 'If that email exists, an OTP has been sent.' });
 
@@ -129,12 +213,21 @@ router.post('/forgot-password', authLimiter, async (req, res) => {
 
 // ─── FORGOT PASSWORD — Step 2: Verify OTP and reset password ─────────────────
 router.post('/reset-password-otp', authLimiter, async (req, res) => {
-  const { email, otp, newPassword } = req.body;
+ const { email, otp, newPassword, role } = req.body;
+
+if (!role) {
+    return res.status(400).json({
+        message: "Please select whether you are an Admin or Participant."
+    });
+}
   try {
     if (!email || !otp || !newPassword) return res.status(400).json({ message: 'Email, OTP and new password required' });
     if (newPassword.length < 6) return res.status(400).json({ message: 'Password must be at least 6 characters' });
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({
+    email,
+    role
+});
     if (!user) return res.status(400).json({ message: 'Invalid email or OTP' });
     if (!user.otpCode || !user.otpExpires) return res.status(400).json({ message: 'No OTP requested. Please request a new one.' });
     if (user.otpExpires < new Date()) return res.status(400).json({ message: 'OTP has expired. Please request a new one.' });
@@ -203,10 +296,21 @@ router.put('/profile', protect, async (req, res) => {
   try {
     const { name, timezone, activeTimezones } = req.body;
     const user = await User.findById(req.user._id);
-    if (name) user.name = name;
+    const nameChanged = name && name.trim() && name.trim() !== user.name;
+
+    if (name) user.name = name.trim();
     if (timezone) user.timezone = timezone;
     if (activeTimezones) user.activeTimezones = activeTimezones;
     await user.save({ validateBeforeSave: false });
+
+    // Keep the name in sync on the other role's account (same email, different role)
+    if (nameChanged) {
+      await User.updateMany(
+        { email: user.email, _id: { $ne: user._id } },
+        { $set: { name: user.name } }
+      );
+    }
+
     res.json(user.toSafeObject());
   } catch (err) { res.status(500).json({ message: err.message }); }
 });
@@ -234,6 +338,86 @@ router.post('/verify-smtp', protect, async (req, res) => {
     await verifySmtp(smtpUser, smtpPass);
     res.json({ valid: true, message: 'Credentials verified ✅' });
   } catch { res.status(400).json({ valid: false, message: 'Invalid credentials.' }); }
+});
+
+// ─── GET WHITELIST (admin only) ──────────────────────────────────────────────
+router.get('/admin-whitelist', protect, async (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ message: 'Admin only' });
+  try {
+    const list = await AdminWhitelist.find().sort({ createdAt: -1 });
+    res.json(list);
+  } catch (err) { res.status(500).json({ message: err.message }); }
+});
+
+// ─── ADD TO WHITELIST (admin only) ───────────────────────────────────────────
+router.post('/admin-whitelist', protect, async (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ message: 'Admin only' });
+  const { email, note } = req.body;
+  if (!email || !email.includes('@')) return res.status(400).json({ message: 'Valid email required' });
+
+  try {
+    const existing = await AdminWhitelist.findOne({ email: email.toLowerCase().trim() });
+    if (existing) return res.status(400).json({ message: 'This email is already on the admin whitelist' });
+
+    const entry = await AdminWhitelist.create({
+      email: email.toLowerCase().trim(),
+      addedBy: req.user._id,
+      note: note || '',
+    });
+    res.status(201).json({ message: `${email} can now register as Admin`, entry });
+  } catch (err) { res.status(500).json({ message: err.message }); }
+});
+
+// ─── REMOVE FROM WHITELIST (admin only) ──────────────────────────────────────
+router.delete('/admin-whitelist/:email', protect, async (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ message: 'Admin only' });
+
+  const emailToRemove = decodeURIComponent(req.params.email).toLowerCase().trim();
+
+  const DEFAULT_ADMIN_EMAILS = [
+    'ritesh.kumar@eq.iitr.ac.in',
+    'anant_s@eq.iitr.ac.in',
+    'federico.pisano@ngi.no',
+  ];
+  
+  if (DEFAULT_ADMIN_EMAILS.includes(emailToRemove)) {
+    return res.status(400).json({ message: 'Cannot remove a default system admin from the whitelist' });
+  }
+
+  try {
+    const deleted = await AdminWhitelist.findOneAndDelete({ email: emailToRemove });
+    if (!deleted) return res.status(404).json({ message: 'Email not found in whitelist' });
+
+    // ── Find and delete the admin User account for this email ────────────────
+    const adminUser = await User.findOne({ email: emailToRemove, role: 'admin' });
+    if (adminUser) {
+      const userId = String(adminUser._id);
+
+      // Force logout via socket — kick them out immediately if they are online
+      if (global._io) {
+        global._io.to(userId).emit('force_logout', {
+          reason: 'Your admin access has been revoked by the system administrator.'
+        });
+      }
+
+      // Delete the admin User document
+      await User.deleteOne({ _id: adminUser._id });
+    }
+
+    res.json({
+      message: `${emailToRemove} removed from whitelist and their admin account has been deleted.`,
+      accountDeleted: !!adminUser,
+    });
+  } catch (err) { res.status(500).json({ message: err.message }); }
+});
+
+// ─── CHECK WHITELIST STATUS (public — used by registration form) ──────────────
+router.get('/admin-whitelist/check/:email', async (req, res) => {
+  try {
+    const email = decodeURIComponent(req.params.email).toLowerCase().trim();
+    const allowed = await AdminWhitelist.findOne({ email });
+    res.json({ allowed: !!allowed });
+  } catch (err) { res.status(500).json({ message: err.message }); }
 });
 
 module.exports = router;

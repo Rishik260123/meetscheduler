@@ -6,10 +6,11 @@ import { authAPI } from './utils/api';
 import { LoginPage, RegisterPage, ForgotPasswordPage, ResetPasswordPage } from './pages/AuthPages';
 import AdminDashboard from './components/AdminDashboard';
 import ParticipantDashboard from './components/ParticipantDashboard';
+import ChangePasswordModal from './components/ChangePasswordModal';
 import JoinGroupPage from './pages/JoinGroupPage';
 import './index.css';
 
-const SOCKET_URL = process.env.REACT_APP_BACKEND_URL || 'http://localhost:5000';
+const SOCKET_URL = window.location.origin;
 const DEFAULT_TZS = ['America/New_York', 'Europe/London', 'Asia/Tokyo', 'Asia/Kolkata'];
 
 export default function App() {
@@ -36,7 +37,13 @@ export default function App() {
 
     const socket = io(SOCKET_URL, { transports: ['websocket'] });
     socketRef.current = socket;
-    socket.emit('join_user_room', String(user._id));
+    socket.on('force_logout', (data) => {
+  alert(data?.reason || 'Your admin access has been revoked. You have been logged out.');
+  socketRef.current?.disconnect();
+  logout();
+  setAuthView('login');
+  window.history.pushState({}, '', '/');
+});
     return () => socket.disconnect();
   }, [user]);
 
@@ -109,8 +116,8 @@ export default function App() {
   return (
     <>
       {user.role === 'admin'
-        ? <AdminDashboard user={user} onLogout={handleLogout} activeTimezones={activeTimezones} onTzUpdate={handleTzUpdate} notify={notify} socket={socketRef.current} />
-        : <ParticipantDashboard user={user} onLogout={handleLogout} notify={notify} socket={socketRef.current} />
+        ? <AdminDashboard user={user} onLogout={handleLogout} activeTimezones={activeTimezones} onTzUpdate={handleTzUpdate} notify={notify} socket={socketRef.current} onProfileUpdate={updateUser} />
+        : <ParticipantDashboard user={user} onLogout={handleLogout} notify={notify} socket={socketRef.current} onProfileUpdate={updateUser} />
       }
 
       {/* Force password change for first-login participants */}

@@ -25,17 +25,28 @@ const RSVP_CFG = {
 };
 
 // ─── ADD PARTICIPANT MODAL ────────────────────────────────────────────────────
-function AddParticipantModal({ meetingId, onAdded, onClose, notify }) {
+function AddParticipantModal({ meetingId, existingParticipantIds, groupMembers, onAdded, onClose, notify }) {
+  const availableMembers = (groupMembers || []).filter(gm => !existingParticipantIds.includes(String(gm._id)));
+  const [mode, setMode] = useState(availableMembers.length ? 'group' : 'manual');
+  const [selectedMemberId, setSelectedMemberId] = useState('');
   const [form, setForm] = useState({ name: '', email: '', timezone: 'Asia/Kolkata' });
   const [loading, setLoading] = useState(false);
 
   const handleAdd = async () => {
-    if (!form.name || !form.email) { notify('Name and email required', 'err'); return; }
+    let payload;
+    if (mode === 'group') {
+      const member = availableMembers.find(m => String(m._id) === selectedMemberId);
+      if (!member) { notify('Select a group member', 'err'); return; }
+      payload = { name: member.name, email: member.email, timezone: member.timezone || 'Asia/Kolkata' };
+    } else {
+      if (!form.name || !form.email) { notify('Name and email required', 'err'); return; }
+      payload = form;
+    }
     setLoading(true);
     try {
-      const { data } = await API.post(`/meetings/${meetingId}/add-participant`, form);
+      const { data } = await API.post(`/meetings/${meetingId}/add-participant`, payload);
       onAdded(data.meeting);
-      notify(`${form.name} added ✅`, 'ok');
+      notify(`${payload.name} added ✅`, 'ok');
       onClose();
     } catch (err) {
       notify(err.response?.data?.message || 'Failed to add', 'err');
@@ -44,35 +55,57 @@ function AddParticipantModal({ meetingId, onAdded, onClose, notify }) {
 
   return (
     <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ maxWidth: 420 }}>
+      <div className="modal" style={{ maxWidth: 440 }}>
         <div className="modal-head">
-          <div className="modal-title">➕ Add Participant Manually</div>
+          <div className="modal-title">➕ Add Participant</div>
           <button className="modal-close" onClick={onClose}>✕</button>
         </div>
         <div className="modal-body">
-          <p style={{ fontSize: 13, color: 'var(--gray5)', marginBottom: 16 }}>
-            Add someone directly to this meeting. If they don't have a MeetSync account, one will be created for them.
-          </p>
-          <div className="form-grid">
-            <div className="fg full">
-              <label>Full Name *</label>
-              <input placeholder="Jane Doe" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+          {availableMembers.length > 0 && (
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+              <button className={`btn btn-sm ${mode === 'group' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setMode('group')}>👥 From Group</button>
+              <button className={`btn btn-sm ${mode === 'manual' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setMode('manual')}>✍️ Manual Entry</button>
             </div>
+          )}
+
+          {mode === 'group' && availableMembers.length > 0 ? (
             <div className="fg full">
-              <label>Email *</label>
-              <input type="email" placeholder="jane@example.com" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
-            </div>
-            <div className="fg full">
-              <label>Timezone</label>
-              <select value={form.timezone} onChange={e => setForm({ ...form, timezone: e.target.value })}>
-                {Object.entries(TZ_GROUPS).map(([group, tzList]) => (
-                  <optgroup key={group} label={group}>
-                    {tzList.map(tz => <option key={tz} value={tz}>{TZ_NAMES[tz]}</option>)}
-                  </optgroup>
+              <label>Select Group Member</label>
+              <select value={selectedMemberId} onChange={e => setSelectedMemberId(e.target.value)}>
+                <option value="">— Choose a member —</option>
+                {availableMembers.map(m => (
+                  <option key={m._id} value={m._id}>{m.name} ({m.email})</option>
                 ))}
               </select>
             </div>
-          </div>
+          ) : (
+            <>
+              <p style={{ fontSize: 13, color: 'var(--gray5)', marginBottom: 16 }}>
+                Add someone directly to this meeting. If they don't have a MeetSync account, one will be created for them.
+              </p>
+              <div className="form-grid">
+                <div className="fg full">
+                  <label>Full Name *</label>
+                  <input placeholder="Jane Doe" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+                </div>
+                <div className="fg full">
+                  <label>Email *</label>
+                  <input type="email" placeholder="jane@example.com" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
+                </div>
+                <div className="fg full">
+                  <label>Timezone</label>
+                  <select value={form.timezone} onChange={e => setForm({ ...form, timezone: e.target.value })}>
+                    {Object.entries(TZ_GROUPS).map(([group, tzList]) => (
+                      <optgroup key={group} label={group}>
+                        {tzList.map(tz => <option key={tz} value={tz}>{TZ_NAMES[tz]}</option>)}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </>
+          )}
+
           <hr className="divider" />
           <div className="flex gap8">
             <button className="btn btn-primary" onClick={handleAdd} disabled={loading}>
@@ -89,7 +122,7 @@ function AddParticipantModal({ meetingId, onAdded, onClose, notify }) {
 // ─── NOTIFY MODAL ─────────────────────────────────────────────────────────────
 function NotifyModal({ meeting, onClose, notify }) {
   const participants = meeting.invitedParticipants || [];
-  const [mode, setMode] = useState('all'); // 'all' | 'select' | 'exclude'
+  const [mode, setMode] = useState('all');
   const [selected, setSelected] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -108,8 +141,9 @@ function NotifyModal({ meeting, onClose, notify }) {
       const { data } = await API.post(`/meetings/${meeting._id}/notify`, payload);
       notify(data.message, 'ok');
       onClose();
-    } catch (err) {
-      notify(err.response?.data?.message || 'Failed to send', 'err');
+   } catch (err) {
+      const msg = err.response?.data?.message || 'Failed to send';
+      notify(msg, 'err');
     } finally { setLoading(false); }
   };
 
@@ -125,7 +159,6 @@ function NotifyModal({ meeting, onClose, notify }) {
           <button className="modal-close" onClick={onClose}>✕</button>
         </div>
         <div className="modal-body">
-          {/* Mode selector */}
           <div style={{ display: 'flex', gap: 8, marginBottom: 18 }}>
             {[
               { key: 'all',     label: '📨 Send to All' },
@@ -191,7 +224,6 @@ function NotifyModal({ meeting, onClose, notify }) {
   );
 }
 
-
 // ─── ADD GROUP MEMBER MODAL ───────────────────────────────────────────────────
 function AddGroupMemberModal({ groupId, onAdded, onClose, notify }) {
   const [form, setForm] = useState({ name: '', email: '', timezone: 'Asia/Kolkata' });
@@ -202,7 +234,6 @@ function AddGroupMemberModal({ groupId, onAdded, onClose, notify }) {
     if (!form.email.includes('@')) { notify('Enter a valid email', 'err'); return; }
     setLoading(true);
     try {
-      // Create user account if not exists, then add to group
       const { data } = await API.post(`/groups/${groupId}/add-member`, form);
       onAdded(data.group);
       notify(`${form.name} added to group ✅`, 'ok');
@@ -276,15 +307,177 @@ function ConfirmDialog({ message, onConfirm, onCancel }) {
 }
 
 // ─── MAIN ADMIN DASHBOARD ─────────────────────────────────────────────────────
-export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUpdate, notify, socket }) {
-  const [panel, setPanel] = useState('dashboard');
-  const [nowTs, setNowTs] = useState(Date.now()); // needed for countdown
+
+// ── AddSlot — unified helper component ─────────────────────────────────────
+function AddSlot({ onAdd, notify, lastDate }) {
+  const today = new Date().toISOString().split('T')[0];
+  const [date, setDate] = useState(lastDate || today);
+  const [time, setTime] = useState('');
+
+  useEffect(() => {
+    if (lastDate) setDate(lastDate);
+  }, [lastDate]);
+
+  const add = () => {
+    if (!date || !time) { notify('Enter both date and time for the slot', 'err'); return; }
+    onAdd(date, time);
+    // Keep the date populated so the user can just select a new time and add another slot
+    setTime('');
+  };
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+      <input type="date" min={today} value={date} onChange={e => setDate(e.target.value)} style={{ flex: 1, padding: '8px 12px', border: '1px solid var(--gray2)', borderRadius: 6 }} />
+      <input type="time" value={time} onChange={e => setTime(e.target.value)} style={{ flex: 1, padding: '8px 12px', border: '1px solid var(--gray2)', borderRadius: 6 }} />
+      <button type="button" className="btn btn-teal btn-sm" onClick={add} style={{ whiteSpace: 'nowrap' }}>+ Add Slot</button>
+    </div>
+  );
+}
+
+// ── PollResultsModal ────────────────────────────────────────────────────────────
+function PollResultsModal({ meetingId, pollData, onClose, onFinalize, notify }) {
+  const { meeting, summary, bestSlotId } = pollData || {};
+  const [finalizing, setFinalizing] = useState(false);
+
+  if (!meeting) return null;
+
+  const allParticipants = meeting.invitedParticipants || [];
+  const allResponses = meeting.pollResponses || [];
+
+  const getVote = (participantId, slotId) => {
+    const resp = allResponses.find(r => String(r.participant?._id || r.participant) === String(participantId));
+    if (!resp) return null;
+    const vote = resp.votes?.find(v => String(v.slotId) === String(slotId));
+    return vote?.status || null;
+  };
+
+  const statusStyle = { yes: { bg: '#dcfce7', color: '#16a34a', label: '✅' }, no: { bg: '#fee2e2', color: '#dc2626', label: '❌' }, maybe: { bg: '#fef3c7', color: '#d97706', label: '🤔' } };
+
+  const handleFinalize = async (slotId) => {
+    setFinalizing(true);
+    try {
+      await onFinalize(meeting._id, slotId);
+      onClose();
+    } catch (e) {
+      notify(e.response?.data?.message || 'Finalization failed', 'err');
+    } finally { setFinalizing(false); }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 760 }}>
+        <div className="modal-head">
+          <div className="modal-title">📊 Poll Results — {meeting.title}</div>
+          <button className="modal-close" onClick={onClose}>✕</button>
+        </div>
+        <div className="modal-body">
+          {meeting.pollFinalized && (
+            <div style={{ background: '#f0fdf4', border: '1.5px solid #86efac', borderRadius: 8, padding: '10px 14px', marginBottom: 14, fontSize: 13, color: '#16a34a', fontWeight: 700 }}>
+              ✅ Poll Finalized — Confirmed slot: {meeting.date} at {meeting.time} IST
+            </div>
+          )}
+          {meeting.pollDeadline && (
+            <div style={{ fontSize: 12, color: 'var(--gray5)', marginBottom: 12 }}>
+              ⏰ Deadline: {new Date(meeting.pollDeadline).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
+              &nbsp;·&nbsp; {allResponses.length}/{allParticipants.length} responded
+            </div>
+          )}
+
+          <div style={{ overflowX: 'auto', marginBottom: 16 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 400 }}>
+              <thead>
+                <tr style={{ background: 'var(--gray1)' }}>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', fontSize: 12, color: 'var(--gray5)', fontWeight: 700 }}>Participant</th>
+                  {(meeting.pollSlots || []).map(slot => (
+                    <th key={slot._id} style={{ padding: '8px', textAlign: 'center', fontSize: 11, color: String(slot._id) === String(bestSlotId) ? '#7c3aed' : 'var(--gray5)', fontWeight: 700, minWidth: 90, background: String(slot._id) === String(bestSlotId) ? '#f5f3ff' : undefined }}>
+                      {String(slot._id) === String(bestSlotId) && <div style={{ fontSize: 10, color: '#7c3aed' }}>⭐ BEST</div>}
+                      {slot.date}<br/>{slot.time} IST
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {allParticipants.map(p => (
+                  <tr key={p._id} style={{ borderTop: '1px solid var(--gray2)' }}>
+                    <td style={{ padding: '8px 12px', fontSize: 13, fontWeight: 600 }}>
+                      <div>{p.name}</div>
+                      <div style={{ fontSize: 11, color: 'var(--gray4)' }}>{p.email}</div>
+                    </td>
+                    {(meeting.pollSlots || []).map(slot => {
+                      const vote = getVote(p._id, slot._id);
+                      const st = vote ? statusStyle[vote] : null;
+                      return (
+                        <td key={slot._id} style={{ padding: '6px 4px', textAlign: 'center', background: st ? st.bg : '#f8fafc' }}>
+                          {st ? <span style={{ fontSize: 18, color: st.color }}>{st.label}</span> : <span style={{ fontSize: 11, color: 'var(--gray4)' }}>–</span>}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+                <tr style={{ borderTop: '2px solid var(--gray2)', background: 'var(--gray1)' }}>
+                  <td style={{ padding: '8px 12px', fontSize: 12, fontWeight: 700, color: 'var(--gray5)' }}>TOTALS</td>
+                  {(summary || []).map(({ slot, counts }) => (
+                    <td key={slot._id} style={{ padding: '6px 4px', textAlign: 'center', fontSize: 11 }}>
+                      <div style={{ color: '#16a34a' }}>✅ {counts.yes}</div>
+                      <div style={{ color: '#d97706' }}>🤔 {counts.maybe}</div>
+                      <div style={{ color: '#dc2626' }}>❌ {counts.no}</div>
+                    </td>
+                  ))}
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          {!meeting.pollFinalized && (
+            <div style={{ background: 'var(--surface)', border: '1px solid var(--gray2)', borderRadius: 8, padding: 14 }}>
+              <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10, color: 'var(--gray7)' }}>
+                Select a slot to finalize (confirmation email sent to all participants):
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {(meeting.pollSlots || []).map(slot => {
+                  const s = summary?.find(x => String(x.slot._id) === String(slot._id));
+                  const isBest = String(slot._id) === String(bestSlotId);
+                  return (
+                    <button key={slot._id} className={`btn btn-sm ${isBest ? 'btn-primary' : 'btn-ghost'}`}
+                      style={{ border: isBest ? undefined : '1.5px solid var(--gray2)' }}
+                      disabled={finalizing}
+                      onClick={() => handleFinalize(slot._id)}>
+                      {isBest && '⭐ '}{slot.date} {slot.time} IST
+                      {s && <span style={{ marginLeft: 6, fontSize: 10, opacity: 0.8 }}>({s.counts.yes}✅ {s.counts.maybe}🤔)</span>}
+                    </button>
+                  );
+                })}
+              </div>
+              {finalizing && <div style={{ marginTop: 10, fontSize: 13, color: 'var(--blue)' }}>⏳ Finalizing and sending confirmation emails...</div>}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUpdate, notify, socket, onProfileUpdate }) {
+  const getInitialPanel = () => {
+  const hash = window.location.hash.replace('#', '');
+  const valid = ['dashboard', 'groups', 'timezones', 'overlap', 'agenda', 'analytics', 'settings'];
+  return valid.includes(hash) ? hash : 'dashboard';
+};
+const [panel, setPanel] = useState(getInitialPanel);
+const navigateTo = (p) => {
+  setPanel(p);
+  window.location.hash = p;
+};
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [nowTs, setNowTs] = useState(Date.now());
   const [meetings, setMeetings] = useState([]);
   const [groups, setGroups] = useState([]);
   const [unseenCount, setUnseenCount] = useState(0);
   const [showNotifs, setShowNotifs] = useState(false);
-  const [istTime, setIstTime] = useState('');
+  const [headerTime, setHeaderTime] = useState('');
   const [clashInfo, setClashInfo] = useState(null);
+  const [creatingMeeting, setCreatingMeeting] = useState(false);
+  const [pollResults, setPollResults] = useState({});
+  const [viewPollResults, setViewPollResults] = useState(null);
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [expandedRsvp, setExpandedRsvp] = useState({});
   const [liveNotif, setLiveNotif] = useState(null);
@@ -294,21 +487,30 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
   const [attendanceMeeting, setAttendanceMeeting] = useState(null);
   const [reminderMeeting, setReminderMeeting] = useState(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
-  const [sendingCreds, setSendingCreds] = useState(null); // groupId being processed
+  const [sendingCreds, setSendingCreds] = useState(null);
   const [addGroupMember, setAddGroupMember] = useState(null);
   const [confirmDialog, setConfirmDialog] = useState(null);
   const [rescheduleMeeting, setRescheduleMeeting] = useState(null);
-  const [meetingFilter, setMeetingFilter] = useState('all'); // 'all'|'upcoming'|'completed'
+  const [meetingFilter, setMeetingFilter] = useState('all');
+  const [whitelist, setWhitelist] = useState([]);
+  const [whitelistEmail, setWhitelistEmail] = useState('');
+  const [whitelistNote, setWhitelistNote] = useState('');
+  const [whitelistLoading, setWhitelistLoading] = useState(false);
 
   const [meetForm, setMeetForm] = useState({
-    title: '', date: new Date().toISOString().split('T')[0], time: '',
-    description: '', duration: 60, platform: 'Zoom', link: '',
+    title: '', description: '', duration: 60, platform: 'Zoom', link: '',
     recurrence: 'none', priority: 'normal', groupId: '', excludedIds: [], sendEmails: true,
+    slots: [], pollDeadline: '',
   });
   const [groupForm, setGroupForm] = useState({ name: '', description: '', joinMode: 'manual' });
 
   useEffect(() => {
-    const tick = () => setIstTime(new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date()));
+    const tz = user?.timezone || 'Asia/Kolkata';
+    const tick = () => {
+      const now = new Date();
+      const timeStr = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(now);
+      setHeaderTime(timeStr);
+    };
     tick(); const id = setInterval(tick, 1000); return () => clearInterval(id);
   }, []);
 
@@ -321,40 +523,44 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
     meetingsAPI.getAll().then(r => setMeetings(r.data)).catch(() => {});
     groupsAPI.getAll().then(r => setGroups(r.data)).catch(() => {});
     notificationsAPI.getUnseenCount().then(r => setUnseenCount(r.data.count)).catch(() => {});
+    API.get('/auth/admin-whitelist').then(r => setWhitelist(r.data)).catch(() => {});
   }, []);
 
-  useEffect(() => {
+   useEffect(() => {
     if (!socket) return;
     socket.on('notification', (n) => {
       setUnseenCount(c => c + 1);
       setLiveNotif(n);
       setTimeout(() => setLiveNotif(null), 5000);
       if (n.type === 'join_request') groupsAPI.getAll().then(r => setGroups(r.data)).catch(() => {});
+      if (n.type === 'rsvp_reply') meetingsAPI.getAll().then(r => setMeetings(r.data)).catch(() => {});
+      if (n.type === 'meeting_activity') meetingsAPI.getAll().then(r => setMeetings(r.data)).catch(() => {});
+      if (n.type === 'group_activity') groupsAPI.getAll().then(r => setGroups(r.data)).catch(() => {});
     });
-    // Refresh meetings when any RSVP comes in (real-time)
     socket.on('rsvp_update', () => {
       meetingsAPI.getAll().then(r => setMeetings(r.data)).catch(() => {});
     });
     return () => { socket.off('notification'); socket.off('rsvp_update'); };
-  }, [socket]);
+  }, [socket]); 
 
-  // Clash check whenever date/time changes
+  // Clash check based on the most recent slot added
   useEffect(() => {
-    if (!meetForm.date || !meetForm.time) { setClashInfo(null); return; }
+    if (meetForm.slots.length === 0) { setClashInfo(null); return; }
+    const latestSlot = meetForm.slots[meetForm.slots.length - 1];
+
     const t = setTimeout(async () => {
       const selectedGroup = groups.find(g => g._id === meetForm.groupId);
       const pIds = selectedGroup
-        ? selectedGroup.members.filter(m => m.status === 'approved' && String(m.user._id || m.user) !== String(user._id)).map(m => String(m.user._id || m.user))
+        ? selectedGroup.members.filter(m => m.status === 'approved' && m.user && String(m.user._id || m.user) !== String(user._id)).map(m => String(m.user._id || m.user))
         : [];
       try {
-        const { data } = await meetingsAPI.checkClash({ date: meetForm.date, time: meetForm.time, duration: meetForm.duration, participantIds: pIds });
+        const { data } = await meetingsAPI.checkClash({ date: latestSlot.date, time: latestSlot.time, duration: meetForm.duration, participantIds: pIds });
         setClashInfo(data);
       } catch {}
     }, 600);
     return () => clearTimeout(t);
-  }, [meetForm.date, meetForm.time, meetForm.duration, meetForm.groupId]);
+  }, [meetForm.slots, meetForm.duration, meetForm.groupId]);
 
-  // ── In-app RSVP (updates DB directly, no email) ──
   const handleRsvp = async (meetingId, participantId, status) => {
     try {
       const { data } = await meetingsAPI.rsvp(meetingId, participantId, status);
@@ -363,38 +569,74 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
     } catch { notify('Reply update failed', 'err'); }
   };
 
-  const createMeeting = async () => {
-    if (!meetForm.title || !meetForm.date || !meetForm.time) { notify('Fill title, date & time!', 'err'); return; }
-    if (!meetForm.link.trim()) { notify('Meeting link is required! Add your Zoom/Meet/Teams URL.', 'err'); return; }
-    // Final time validation — re-check before submitting
+ const createMeeting = async () => {
+    if (!meetForm.title) { notify('Meeting title is required!', 'err'); return; }
+    if (meetForm.slots.length === 0) { notify('Add at least 1 time slot!', 'err'); return; }
+    setCreatingMeeting(true); 
+    
+   const isPoll = meetForm.slots.length > 1;
+    if (!isPoll && !meetForm.link.trim()) { notify('Meeting link is required! Add your Zoom/Meet/Teams URL.', 'err'); return; }
+    if (isPoll && !meetForm.pollDeadline) { notify('Set a response deadline for the poll!', 'err'); return; }
+
+    if (isPoll) {
+      const earliestSlot = [...meetForm.slots].sort((a, b) =>
+        `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`)
+      )[0];
+      const deadlineDt = new Date(meetForm.pollDeadline);
+      const earliestSlotDt = new Date(`${earliestSlot.date}T${earliestSlot.time}:00`);
+      if (deadlineDt >= earliestSlotDt) {
+        notify(`⚠️ Deadline must be before your earliest slot (${earliestSlot.date} ${earliestSlot.time})!`, 'err');
+        setCreatingMeeting(false);
+        return;
+      }
+    } 
+    
     const now = new Date();
     const todayStr = now.toISOString().split('T')[0];
-    if (meetForm.date === todayStr) {
-      const [h, m] = meetForm.time.split(':').map(Number);
-      const selected = h * 60 + m;
-      const current = now.getHours() * 60 + now.getMinutes();
-      if (selected <= current) {
-        notify(`⚠️ Cannot schedule in the past! Current IST time is ${now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })}. Choose a future time.`, 'err');
+    
+    for (const slot of meetForm.slots) {
+      if (slot.date === todayStr) {
+        const [h, m] = slot.time.split(':').map(Number);
+        const selected = h * 60 + m;
+        const current = now.getHours() * 60 + now.getMinutes();
+        if (selected <= current) {
+          notify(`⚠️ Cannot schedule in the past! Slot ${slot.date} ${slot.time} is invalid.`, 'err');
+          return;
+        }
+      }
+      if (new Date(slot.date) < new Date(todayStr)) {
+        notify(`⚠️ Cannot schedule a meeting in the past! Slot ${slot.date} is invalid.`, 'err');
         return;
       }
     }
-    if (new Date(meetForm.date) < new Date(todayStr)) {
-      notify('⚠️ Cannot schedule a meeting in the past! Please select today or a future date.', 'err');
-      return;
-    }
+
     try {
       const selectedGroup = groups.find(gr => gr._id === meetForm.groupId);
       const pIds = selectedGroup
         ? selectedGroup.members
-            .filter(m => m.status === 'approved' && String(m.user._id || m.user) !== String(user._id) && !meetForm.excludedIds.includes(String(m.user._id || m.user)))
+            .filter(m => m.status === 'approved' && m.user && String(m.user._id || m.user) !== String(user._id) && !meetForm.excludedIds.includes(String(m.user._id || m.user)))
             .map(m => String(m.user._id || m.user))
         : [];
-      const { data } = await meetingsAPI.create({ ...meetForm, participantIds: pIds });
+        
+      const payload = {
+        ...meetForm,
+        date: meetForm.slots[0].date,
+        time: meetForm.slots[0].time,
+        isPoll,
+        pollSlots: isPoll ? meetForm.slots : [],
+        participantIds: pIds
+      };
+      
+      delete payload.slots;
+
+      const { data } = await meetingsAPI.create(payload);
       setMeetings(prev => [data.meeting, ...prev]);
       if (data.clashes?.length) notify(`⚠️ Created but ${data.clashes.length} clash(es) detected!`, 'err');
-      else notify('Meeting scheduled! ✅', 'ok');
+      else notify(isPoll ? 'Poll Meeting scheduled! 📊' : 'Meeting scheduled! ✅', 'ok');
+      if (data.smtpWarning) {
+        setTimeout(() => notify(`📧 ${data.smtpWarning}`, 'err'), 800);
+      }
 
-      // Auto-send login credentials to participants who have never logged in
       try {
         const meetingId = data.meeting._id;
         const { data: credData } = await credentialsAPI.send({ meetingId });
@@ -402,13 +644,13 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
           notify(`📧 Login credentials sent to ${credData.sent} new participant(s) who haven't logged in yet`, 'ok');
         }
       } catch (e) {
-        // Silently ignore credential errors — meeting was already created successfully
         console.log('Auto credentials send skipped:', e.message);
       }
 
-      setMeetForm({ title: '', date: new Date().toISOString().split('T')[0], time: '', description: '', duration: 60, platform: 'Zoom', link: '', recurrence: 'none', priority: 'normal', groupId: '', excludedIds: [], sendEmails: true });
+      setMeetForm({ title: '', description: '', duration: 60, platform: 'Zoom', link: '', recurrence: 'none', priority: 'normal', groupId: '', excludedIds: [], sendEmails: true, slots: [], pollDeadline: '' });
       setClashInfo(null);
     } catch (err) { notify(err.response?.data?.message || 'Failed to create meeting', 'err'); }
+    finally { setCreatingMeeting(false); }
   };
 
   const deleteMeeting = (id) => {
@@ -447,7 +689,6 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
     });
 
     const ws = XLSX.utils.json_to_sheet(rows);
-    // Auto-width columns
     ws['!cols'] = [{ wch: 22 }, { wch: 30 }, { wch: 20 }, { wch: 16 }, { wch: 24 }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Reply Responses');
@@ -460,8 +701,8 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
       message: 'Remove this participant from the meeting?',
       onConfirm: async () => {
         setConfirmDialog(null);
-    try {
-      const { data } = await API.delete(`/meetings/${meetingId}/participant/${participantId}`);
+        try {
+          const { data } = await API.delete(`/meetings/${meetingId}/participant/${participantId}`);
           setMeetings(prev => prev.map(m => m._id === meetingId ? data : m));
           notify('Participant removed', 'info');
         } catch { notify('Remove failed', 'err'); }
@@ -548,16 +789,64 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
       message: 'Remove this member from the group?',
       onConfirm: async () => {
         setConfirmDialog(null);
-    try {
-      await groupsAPI.removeMember(groupId, userId);
-        groupsAPI.getById(groupId).then(r => setGroups(prev => prev.map(g => g._id === groupId ? r.data : g))).catch(() => {});
-        notify('Member removed', 'info');
-      } catch { notify('Failed', 'err'); }
+        try {
+          await groupsAPI.removeMember(groupId, userId);
+          // Update UI immediately without waiting for API refetch
+          setGroups(prev => prev.map(g =>
+            g._id === groupId
+              ? { ...g, members: g.members.filter(m => String(m.user._id || m.user) !== String(userId)) }
+              : g
+          ));
+          notify('Member removed', 'info');
+        } catch { notify('Failed', 'err'); }
       },
     });
   };
 
-  const today = new Date().toISOString().split('T')[0];
+  const addToWhitelist = async () => {
+    if (!whitelistEmail.trim()) { notify('Enter an email address', 'err'); return; }
+    if (!whitelistEmail.includes('@')) { notify('Enter a valid email', 'err'); return; }
+    setWhitelistLoading(true);
+    try {
+      const { data } = await API.post('/auth/admin-whitelist', { email: whitelistEmail.trim(), note: whitelistNote.trim() });
+      setWhitelist(prev => [data.entry, ...prev]);
+      setWhitelistEmail('');
+      setWhitelistNote('');
+      notify(data.message, 'ok');
+    } catch (err) {
+      notify(err.response?.data?.message || 'Failed to add to whitelist', 'err');
+    } finally { setWhitelistLoading(false); }
+  };
+
+ const removeFromWhitelist = (email) => {
+    setConfirmDialog({
+      message: `Remove ${email} from the admin whitelist? Their admin account will be permanently deleted and they will be logged out immediately if currently active.`,
+      onConfirm: async () => {
+        setConfirmDialog(null);
+        try {
+          const { data } = await API.delete(`/auth/admin-whitelist/${encodeURIComponent(email)}`);
+          setWhitelist(prev => prev.filter(e => e.email !== email));
+          notify(data.message, 'info');
+        } catch (err) {
+          notify(err.response?.data?.message || 'Failed to remove', 'err');
+        }
+      },
+    });
+  };
+
+  const grantAdminAccessFromGroup = async (memberEmail, memberName) => {
+    try {
+      const { data } = await API.post('/auth/admin-whitelist', {
+        email: memberEmail,
+        note: `Granted from Groups by admin`,
+      });
+      setWhitelist(prev => [data.entry, ...prev]);
+      notify(`✅ ${memberName} (${memberEmail}) can now register as Admin`, 'ok');
+    } catch (err) {
+      notify(err.response?.data?.message || 'Failed to grant access', 'err');
+    }
+  };
+
   const navItems = [
     { id: 'dashboard', icon: '📅', label: 'Dashboard' },
     { id: 'groups',    icon: '👥', label: 'Groups' },
@@ -571,7 +860,7 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
   function getCountdown(date, time) {
     const mDt = new Date(`${date}T${time}:00`);
     const diff = mDt - nowTs;
-    if (diff <= 0) return null; // completed
+    if (diff <= 0) return null;
     const totalSecs = Math.floor(diff / 1000);
     const days = Math.floor(totalSecs / 86400);
     const hrs = Math.floor((totalSecs % 86400) / 3600);
@@ -587,13 +876,20 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
     const isExp = expandedRsvp[m._id];
     const participants = m.invitedParticipants || [];
     const countdown = getCountdown(m.date, m.time);
+    const isPollMeeting = m.isPoll;
 
     const counts = { yes: 0, no: 0, maybe: 0, already_in: 0, pending: 0 };
-    participants.forEach(p => {
-      const rsvp = (m.rsvps || []).find(r => String(r.participant) === String(p._id));
-      counts[rsvp?.status || 'pending'] = (counts[rsvp?.status || 'pending'] || 0) + 1;
-    });
-
+    let pollVotedCount = 0, pollPendingCount = 0;
+    if (isPollMeeting) {
+      const respondedIds = new Set((m.pollResponses || []).map(r => String(r.participant?._id || r.participant)));
+      pollVotedCount = participants.filter(p => respondedIds.has(String(p._id))).length;
+      pollPendingCount = participants.length - pollVotedCount;
+    } else {
+      participants.forEach(p => {
+        const rsvp = (m.rsvps || []).find(r => String(r.participant) === String(p._id));
+        counts[rsvp?.status || 'pending'] = (counts[rsvp?.status || 'pending'] || 0) + 1;
+      });
+    }
     return (
       <div key={m._id} className="meeting-card" style={{ opacity: isCompleted ? 0.75 : 1 }}>
         <div className={`mc-stripe ${stripe}`} />
@@ -607,7 +903,6 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
                 {m.recurrence !== 'none' && <span className="badge badge-teal">🔁 {m.recurrence}</span>}
               </>
           }
-          {/* Live countdown */}
           {!isCompleted && countdown && (
             <span style={{ marginLeft: 8, background: countdown.includes('m') && !countdown.includes('h') && !countdown.includes('d') ? '#fef2f2' : 'var(--blue-light)', color: countdown.includes('m') && !countdown.includes('h') && !countdown.includes('d') ? 'var(--red)' : 'var(--blue2)', border: `1px solid ${countdown.includes('m') && !countdown.includes('h') && !countdown.includes('d') ? '#fca5a5' : 'var(--blue-mid)'}`, borderRadius: 20, padding: '2px 10px', fontSize: 11, fontWeight: 700, fontFamily: 'monospace' }}>
               ⏱ {countdown}
@@ -615,23 +910,35 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
           )}
         </div>
         <div className="mc-meta">
-          <div className="mc-meta-item">📅 {m.date}</div>
-          <div className="mc-meta-item">⏰ {m.time} IST</div>
-          <div className="mc-meta-item">⏱ {m.duration}min</div>
-          <div className="mc-meta-item">📡 {m.platform}</div>
-          {m.link && <div className="mc-meta-item"><a href={m.link} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>🔗 Join</a></div>}
-          <div className="mc-meta-item">👥 {participants.length} invited</div>
-        </div>
+  {m.isPoll && !m.pollFinalized
+    ? <div className="mc-meta-item" style={{ color: '#7c3aed', fontWeight: 700 }}>📊 Poll — {(m.pollSlots || []).length} time slots · awaiting votes</div>
+    : <>
+        <div className="mc-meta-item">📅 {m.date}</div>
+        <div className="mc-meta-item">⏰ {m.time} IST</div>
+      </>
+  }
+  <div className="mc-meta-item">⏱ {m.duration}min</div>
+  <div className="mc-meta-item">📡 {m.platform}</div>
+  {m.link && <div className="mc-meta-item"><a href={m.link} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>🔗 Join</a></div>}
+  <div className="mc-meta-item">👥 {participants.length} invited</div>
+</div>
 
         {participants.length > 0 && (
           <div style={{ marginLeft: 12, marginBottom: 8 }}>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 4 }}>
-              {Object.entries(counts).map(([status, count]) =>
-                count > 0 ? (
-                  <span key={status} className={`badge ${RSVP_CFG[status].cls}`}>
-                    {RSVP_CFG[status].emoji} {count} {RSVP_CFG[status].label}
-                  </span>
-                ) : null
+              {isPollMeeting ? (
+                <>
+                  {pollVotedCount > 0 && <span className="badge badge-green">✅ {pollVotedCount} Voted</span>}
+                  {pollPendingCount > 0 && <span className="badge badge-gray">⏳ {pollPendingCount} Pending</span>}
+                </>
+              ) : (
+                Object.entries(counts).map(([status, count]) =>
+                  count > 0 ? (
+                    <span key={status} className={`badge ${RSVP_CFG[status].cls}`}>
+                      {RSVP_CFG[status].emoji} {count} {RSVP_CFG[status].label}
+                    </span>
+                  ) : null
+                )
               )}
               <button className="btn btn-ghost btn-xs" onClick={() => setExpandedRsvp(p => ({ ...p, [m._id]: !p[m._id] }))}>
                 {isExp ? '▲ Hide' : '▼ Reply Details'}
@@ -641,9 +948,39 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
             {isExp && (
               <div style={{ background: 'var(--surface)', border: '1px solid var(--gray2)', borderRadius: 10, padding: 14, marginTop: 6 }}>
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--gray5)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: 10 }}>
-                  Individual Replies — click to update
+                  {isPollMeeting ? 'Individual Poll Responses' : 'Individual Replies — click to update'}
                 </div>
                 {participants.map(p => {
+                  if (isPollMeeting) {
+                    const resp = (m.pollResponses || []).find(r => String(r.participant?._id || r.participant) === String(p._id));
+                    const voted = !!resp;
+                    const voteCounts = voted ? { yes: 0, no: 0, maybe: 0 } : null;
+                    if (voted) (resp.votes || []).forEach(v => { if (voteCounts[v.status] !== undefined) voteCounts[v.status]++; });
+                    return (
+                      <div key={p._id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderBottom: '1px solid var(--gray2)' }}>
+                        <div className="avatar av-part" style={{ width: 34, height: 34, fontSize: 12, flexShrink: 0 }}>
+                          {p.name?.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 13, fontWeight: 600 }}>{p.name}</div>
+                          <div style={{ fontSize: 11, color: 'var(--gray4)' }}>{p.email} · {TZ_NAMES[p.timezone]?.split(' ').slice(0, 2).join(' ') || p.timezone}</div>
+                        </div>
+                        {voted ? (
+                          <span style={{ fontSize: 11, color: '#16a34a', fontWeight: 700, background: '#f0fdf4', border: '1.5px solid #86efac', borderRadius: 20, padding: '3px 12px', whiteSpace: 'nowrap' }}>
+                            ✅ Voted <span style={{ fontWeight: 400, marginLeft: 4 }}>({voteCounts.yes}✅ {voteCounts.maybe}🤔 {voteCounts.no}❌)</span>
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: 11, color: '#64748b', fontWeight: 700, background: '#f1f5f9', border: '1.5px solid #cbd5e1', borderRadius: 20, padding: '3px 12px', whiteSpace: 'nowrap' }}>
+                            ⏳ Pending
+                          </span>
+                        )}
+                        <button className="btn btn-danger btn-xs"
+                          disabled={isCompleted}
+                          style={isCompleted ? { opacity: 0.35, cursor: 'not-allowed', pointerEvents: 'none' } : {}}
+                          onClick={() => removeParticipant(m._id, String(p._id))} title="Remove from meeting">✕</button>
+                      </div>
+                    );
+                  }
                   const rsvp = (m.rsvps || []).find(r => String(r.participant) === String(p._id));
                   const currentStatus = rsvp?.status || 'pending';
                   const cfg = RSVP_CFG[currentStatus];
@@ -685,7 +1022,6 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
         )}
 
         <div className="mc-actions">
-          {/* Buttons disabled for completed meetings */}
           <button className="btn btn-teal btn-sm"
             disabled={isCompleted}
             style={isCompleted ? { opacity: 0.35, cursor: 'not-allowed', pointerEvents: 'none' } : {}}
@@ -710,8 +1046,16 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
             onClick={() => setAttendanceMeeting(m)}>
             📊 Attendance
           </button>
-          {/* Always active */}
-          <button className="btn btn-success btn-sm" onClick={() => downloadRsvpList(m)}>📥 Reply List</button>
+          {m.isPoll && (
+            <button className="btn btn-secondary btn-sm" onClick={async () => {
+              try {
+                const { data } = await meetingsAPI.getPollResults(m._id);
+                setPollResults(prev => ({ ...prev, [m._id]: data }));
+                setViewPollResults(m._id);
+              } catch (err) { notify('Failed to load poll results', 'err'); }
+            }}>📊 Poll Results</button>
+          )}
+          {!m.isPoll && <button className="btn btn-success btn-sm" onClick={() => downloadRsvpList(m)}>📥 Reply List</button>}
           <button className="btn btn-ghost btn-sm"
             disabled={isCompleted}
             style={isCompleted ? { opacity: 0.35, cursor: 'not-allowed', pointerEvents: 'none' } : {}}
@@ -731,8 +1075,19 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
   return (
     <>
       <header className="topbar">
-        <div className="logo">Meeting<em> Scheduler</em></div>
-        <div className="topbar-ist">🇮🇳 IST {istTime}</div>
+        <button className="mobile-menu-btn" onClick={() => setMobileSidebarOpen(v => !v)} aria-label="Menu">☰</button>
+        <div className="logo" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+  <img src="/ecg_lab.png" alt="ECG Lab" style={{ height: 52, width: 'auto', objectFit: 'contain' }} />
+  <span style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.3px' }}>Meeting<em> Scheduler</em></span>
+</div>
+        <div className="topbar-ist" title={user?.timezone || 'Asia/Kolkata'}>
+          {(() => {
+            const tz = user?.timezone || 'Asia/Kolkata';
+            const flag = tz.startsWith('Asia/Kolkata') ? '🇮🇳' : tz.startsWith('America/') ? '🌎' : tz.startsWith('Europe/') ? '🌍' : tz.startsWith('Asia/') ? '🌏' : '🌐';
+            const tzShort = TZ_NAMES[tz]?.match(/\(([^)]+)\)/)?.[1] || tz.split('/')[1] || tz;
+            return `${flag} ${tzShort} ${headerTime}`;
+          })()}
+        </div>
         <span className="badge badge-indigo">👑 Admin</span>
         <div className="topbar-user">{user.name}</div>
         <div style={{ position: 'relative' }}>
@@ -745,20 +1100,20 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
       </header>
 
       <div className="layout">
-        <nav className="sidebar">
+        <div className={`sidebar-overlay ${mobileSidebarOpen ? 'mobile-open' : ''}`} onClick={() => setMobileSidebarOpen(false)} />
+        <nav className={`sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`}>
           <div className="sidebar-section">Main</div>
-          {navItems.slice(0, 2).map(n => <button key={n.id} className={`nav-btn ${panel === n.id ? 'active' : ''}`} onClick={() => setPanel(n.id)}><span className="ni">{n.icon}</span>{n.label}</button>)}
+          {navItems.slice(0, 2).map(n => <button key={n.id} className={`nav-btn ${panel === n.id ? 'active' : ''}`} onClick={() => { navigateTo(n.id); setMobileSidebarOpen(false); }}><span className="ni">{n.icon}</span>{n.label}</button>)}
           <hr className="nav-divider" />
           <div className="sidebar-section">Tools</div>
-          {navItems.slice(2, 6).map(n => <button key={n.id} className={`nav-btn ${panel === n.id ? 'active' : ''}`} onClick={() => setPanel(n.id)}><span className="ni">{n.icon}</span>{n.label}</button>)}
+          {navItems.slice(2, 6).map(n => <button key={n.id} className={`nav-btn ${panel === n.id ? 'active' : ''}`} onClick={() => { navigateTo(n.id); setMobileSidebarOpen(false); }}><span className="ni">{n.icon}</span>{n.label}</button>)}
           <hr className="nav-divider" />
           <div className="sidebar-section">Config</div>
-          <button className={`nav-btn ${panel === 'settings' ? 'active' : ''}`} onClick={() => setPanel('settings')}><span className="ni">⚙️</span>Settings</button>
+          <button className={`nav-btn ${panel === 'settings' ? 'active' : ''}`} onClick={() => { navigateTo('settings'); setMobileSidebarOpen(false); }}><span className="ni">⚙️</span>Settings</button>
         </nav>
 
         <main className="content">
 
-          {/* ── DASHBOARD ── */}
           {panel === 'dashboard' && (
             <div>
               <div className="page-head"><div className="page-title">📅 Dashboard</div><div className="page-sub">Schedule meetings and track RSVP responses in real-time.</div></div>
@@ -768,7 +1123,15 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
                   { num: meetings.length, lbl: 'Total Meetings', icon: '📅' },
                   { num: meetings.filter(m => new Date(`${m.date}T${m.time}:00`) > new Date()).length, lbl: 'Upcoming', icon: '🔜' },
                   { num: groups.reduce((s, g) => s + g.members.filter(m => m.status === 'approved').length, 0), lbl: 'Total Members', icon: '👥' },
-                  { num: groups.reduce((s, g) => s + g.members.filter(m => m.status === 'pending').length, 0), lbl: 'Pending Requests', icon: '⏳' },
+                  {
+                    num: meetings.reduce((sum, m) => {
+                      if (!m.isPoll || m.pollFinalized) return sum;
+                      const responded = (m.pollResponses || []).length;
+                      const invited = (m.invitedParticipants || []).length;
+                      return sum + Math.max(invited - responded, 0);
+                    }, 0),
+                    lbl: 'Pending Poll Votes', icon: '🗳️'
+                  }, 
                 ].map(({ num, lbl, icon }) => (
                   <div key={lbl} className="stat-card">
                     <div className="stat-num">{num}</div>
@@ -788,10 +1151,15 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
                     {clashInfo.clashes.map((c, i) => <div key={i} style={{ fontSize: 12, color: 'var(--gray6)' }}>• "{c.title}" — {c.date} {c.time} ({c.duration}min)</div>)}
                     {clashInfo.suggestions?.length > 0 && (
                       <div style={{ marginTop: 10 }}>
-                        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--green)', marginBottom: 4 }}>💡 Suggested free slots:</div>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--green)', marginBottom: 4 }}>💡 Suggested free slots for {meetForm.slots[meetForm.slots.length - 1]?.date}:</div>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                           {clashInfo.suggestions.map(t => (
-                            <button key={t} className="btn btn-success btn-xs" onClick={() => setMeetForm(f => ({ ...f, time: t }))}>{t}</button>
+                            <button key={t} className="btn btn-success btn-xs" onClick={() => setMeetForm(f => {
+                              if (f.slots.length === 0) return f;
+                              const newSlots = [...f.slots];
+                              newSlots[newSlots.length - 1].time = t;
+                              return { ...f, slots: newSlots };
+                            })}>{t}</button>
                           ))}
                         </div>
                       </div>
@@ -801,38 +1169,93 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
 
                 <div className="form-grid">
                   <div className="fg full"><label>Meeting Title *</label><input placeholder="e.g. Weekly Sprint Standup" value={meetForm.title} onChange={e => setMeetForm({ ...meetForm, title: e.target.value })} /></div>
+                  
                   <div className="fg">
-                    <label>Date *</label>
-                    <input type="date"
-                      min={new Date().toISOString().split('T')[0]}
-                      value={meetForm.date}
-                      onChange={e => {
-                        setMeetForm({ ...meetForm, date: e.target.value, time: '' });
-                        setClashInfo(null);
-                      }} />
+                    <label>Duration (minutes) *</label>
+                    <input
+  type="number"
+  min="1"
+  max="480"
+  placeholder="e.g. 60"
+  value={meetForm.duration}
+  onChange={e => {
+    const raw = e.target.value;
+    if (raw === '') { setMeetForm({ ...meetForm, duration: '' }); return; }
+    const val = parseInt(raw);
+    if (!isNaN(val) && val >= 1 && val <= 480) setMeetForm({ ...meetForm, duration: val });
+  }}
+  onBlur={e => {
+    if (!meetForm.duration || meetForm.duration < 1) setMeetForm({ ...meetForm, duration: 1 });
+  }}
+  style={{ width: '100%' }}
+/>
+                    <div style={{ fontSize: 11, color: 'var(--gray4)', marginTop: 4 }}>Enter any value (1–480 min). Each time slot will be this long.</div>
                   </div>
-                  <div className="fg">
-                    <label>Time (IST) *</label>
-                    <input type="time" value={meetForm.time}
-                      onChange={e => {
-                        const selectedDate = meetForm.date;
-                        const now = new Date();
-                        const todayStr = now.toISOString().split('T')[0];
-                        // Validate: if today, time must be in the future
-                        if (selectedDate === todayStr) {
-                          const [h, m] = e.target.value.split(':').map(Number);
-                          const selected = h * 60 + m;
-                          const current = now.getHours() * 60 + now.getMinutes();
-                          if (selected <= current) {
-                            notify(`⚠️ Invalid time! Current IST time is ${now.toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false })}. Please select a future time.`, 'err');
-                            return; // Don't update state
-                          }
-                        }
-                        setMeetForm({ ...meetForm, time: e.target.value });
-                      }} />
-                  </div>
+
+                  {/* Unified Slots Section */}
                   <div className="fg full">
-                    <label>Meeting Link * <span style={{ fontSize: 11, color: 'var(--gray4)', fontWeight: 400 }}>(Zoom, Google Meet, Teams, etc.)</span></label>
+                    <label>Date & Time Slots * <span style={{ fontSize: 11, color: 'var(--gray4)', fontWeight: 400 }}>(Add 1 slot for a normal meeting, or multiple slots to create a Poll)</span></label>
+                    
+                    {meetForm.slots.map((slot, idx) => (
+                      <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, background: meetForm.slots.length > 1 ? '#f5f3ff' : '#f8fafc', border: `1px solid ${meetForm.slots.length > 1 ? '#a78bfa' : 'var(--gray2)'}`, borderRadius: 8, padding: '8px 12px' }}>
+                        <span style={{ fontSize: 13, fontWeight: 600, color: meetForm.slots.length > 1 ? '#7c3aed' : 'var(--gray8)', flex: 1 }}>
+                          📅 {slot.date} &nbsp; ⏰ {slot.time} IST &nbsp;
+                          <span style={{ fontSize: 11, fontWeight: 400, color: '#64748b' }}>({meetForm.duration} min)</span>
+                        </span>
+                        <button type="button" className="btn btn-danger btn-xs"
+                          onClick={() => setMeetForm(f => ({ ...f, slots: f.slots.filter((_, i) => i !== idx) }))}>
+                          ✕ Remove
+                        </button>
+                      </div>
+                    ))}
+                    
+                    <AddSlot
+                      lastDate={meetForm.slots.length > 0 ? meetForm.slots[meetForm.slots.length - 1].date : ''}
+                      onAdd={(date, time) => {
+                        if (meetForm.slots.some(s => s.date === date && s.time === time)) {
+                          notify('This slot already exists', 'err'); return;
+                        }
+                        setMeetForm(f => ({ ...f, slots: [...f.slots, { date, time }] }));
+                      }}
+                      notify={notify}
+                    />
+                    
+                    {meetForm.slots.length === 0 && (
+                      <div style={{ fontSize: 12, color: 'var(--gray4)', marginTop: 6 }}>Add at least 1 time slot above.</div>
+                    )}
+                  </div>
+
+                 {/* Poll Deadline (only when slots > 1) */}
+                  {meetForm.slots.length > 1 && (() => {
+                    const earliestSlot = [...meetForm.slots].sort((a, b) =>
+                      `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`)
+                    )[0];
+                    const maxDeadline = earliestSlot ? `${earliestSlot.date}T${earliestSlot.time}` : undefined;
+                    const deadlineTooLate = meetForm.pollDeadline && maxDeadline && meetForm.pollDeadline >= maxDeadline;
+                    return (
+                      <div className="fg">
+                        <label>Response Deadline *</label>
+                        <input type="datetime-local"
+                          min={new Date().toISOString().slice(0, 16)}
+                          max={maxDeadline}
+                          value={meetForm.pollDeadline}
+                          onChange={e => setMeetForm({ ...meetForm, pollDeadline: e.target.value })}
+                          style={deadlineTooLate ? { borderColor: '#dc2626', background: '#fef2f2' } : {}} />
+                        {deadlineTooLate ? (
+                          <div style={{ fontSize: 11, color: '#dc2626', marginTop: 4, fontWeight: 600 }}>
+                            ⚠️ Deadline must be before your earliest slot ({earliestSlot?.date} {earliestSlot?.time}) — please pick an earlier time.
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: 11, color: 'var(--gray4)', marginTop: 4 }}>
+                            Participants must vote before this date/time. Must be earlier than your earliest slot ({earliestSlot?.date} {earliestSlot?.time}).
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  <div className="fg full">
+                    <label>Meeting Link {meetForm.slots.length > 1 ? '(optional — added after finalization)' : '*'} <span style={{ fontSize: 11, color: 'var(--gray4)', fontWeight: 400 }}>(Zoom, Google Meet, Teams, etc.)</span></label>
                     <input
                       placeholder="https://zoom.us/j/... or https://meet.google.com/..."
                       value={meetForm.link}
@@ -844,49 +1267,88 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
                       </div>
                     )}
                   </div>
+                  
                   <div className="fg"><label>Group (optional)</label>
                     <select value={meetForm.groupId} onChange={e => setMeetForm({ ...meetForm, groupId: e.target.value, excludedIds: [] })}>
                       <option value="">— No group —</option>
                       {groups.map(g => <option key={g._id} value={g._id}>{g.name} ({g.members.filter(m => m.status === 'approved').length} members)</option>)}
                     </select>
                   </div>
+                  
                   <div className="fg full"><label>Description / Notes</label><textarea placeholder="Quick agenda or notes..." value={meetForm.description} onChange={e => setMeetForm({ ...meetForm, description: e.target.value })} /></div>
                 </div>
 
                 {/* Exclude members */}
                 {meetForm.groupId && (() => {
                   const g = groups.find(gr => gr._id === meetForm.groupId);
-                  const members = g?.members.filter(m => m.status === 'approved' && String(m.user._id || m.user) !== String(user._id)) || [];
+                  const members = g?.members.filter(m => m.status === 'approved' && m.user && String(m.user._id || m.user) !== String(user._id)) || [];
                   return members.length > 0 ? (
                     <div style={{ marginTop: 14, background: 'var(--surface)', border: '1px solid var(--gray2)', borderRadius: 8, padding: 14 }}>
                       <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--gray5)', marginBottom: 10 }}>Group Members (uncheck to exclude from this meeting):</div>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                        {members.map(m => {
-                          const uid = String(m.user._id || m.user);
-                          return (
-                            <label key={uid} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 }}>
-                              <input type="checkbox" checked={!meetForm.excludedIds.includes(uid)}
-                                onChange={e => setMeetForm(f => ({ ...f, excludedIds: e.target.checked ? f.excludedIds.filter(id => id !== uid) : [...f.excludedIds, uid] }))} />
-                              {m.user.name || uid}
-                            </label>
-                          );
-                        })}
-                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '8px 12px' }}>
+  {members.map(m => {
+    const uid = String(m.user._id || m.user);
+    const name = m.user?.name || m.user?.email?.split('@')[0] || 'Member';
+    const email = m.user?.email || '';
+    const included = !meetForm.excludedIds.includes(uid);
+    return (
+      <label key={uid} style={{
+        display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer',
+        background: included ? '#f0fdf4' : '#fef2f2',
+        border: `1.5px solid ${included ? '#86efac' : '#fca5a5'}`,
+        borderRadius: 8, padding: '10px 12px',
+        transition: 'all 0.15s',
+      }}>
+        <input
+          type="checkbox"
+          checked={included}
+          onChange={e => setMeetForm(f => ({
+            ...f,
+            excludedIds: e.target.checked
+              ? f.excludedIds.filter(id => id !== uid)
+              : [...f.excludedIds, uid]
+          }))}
+          style={{ width: 16, height: 16, flexShrink: 0, margin: 0, accentColor: '#16a34a' }}
+        />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 700, fontSize: 13, color: 'var(--gray8)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {name}
+          </div>
+          {email && (
+            <div style={{ fontSize: 10, color: 'var(--gray4)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: 1 }}>
+              {email}
+            </div>
+          )}
+        </div>
+      </label>
+    );
+  })}
+</div>
                     </div>
                   ) : null;
                 })()}
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 14 }}>
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13, textTransform: 'none', letterSpacing: 0, fontWeight: 500, color: 'var(--gray7)' }}>
-                    <input type="checkbox" checked={meetForm.sendEmails} onChange={e => setMeetForm({ ...meetForm, sendEmails: e.target.checked })} />
+                <div style={{ marginTop: 16 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13, fontWeight: 600, color: 'var(--gray8)', whiteSpace: 'nowrap' }}>
+                    <input type="checkbox" checked={meetForm.sendEmails} onChange={e => setMeetForm({ ...meetForm, sendEmails: e.target.checked })} style={{ margin: 0, width: 16, height: 16, flexShrink: 0 }} />
                     Auto-send email invites to participants
                   </label>
                 </div>
+                
                 <hr className="divider" />
-                <button className="btn btn-primary" onClick={createMeeting}>📅 Schedule Meeting</button>
+                <button className="btn btn-primary" onClick={createMeeting}
+                  disabled={creatingMeeting || (meetForm.slots.length > 1 && meetForm.pollDeadline && [...meetForm.slots].sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`))[0] && meetForm.pollDeadline >= `${[...meetForm.slots].sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`))[0].date}T${[...meetForm.slots].sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`))[0].time}`)}
+                  style={{ transition: 'all 0.2s', transform: creatingMeeting ? 'scale(0.97)' : 'scale(1)', opacity: creatingMeeting ? 0.8 : 1 }}>
+                  {creatingMeeting
+                    ? <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ width: 14, height: 14, border: '2px solid rgba(255,255,255,0.4)', borderTopColor: '#fff', borderRadius: '50%', display: 'inline-block', animation: 'spin 0.7s linear infinite' }} />
+                        {meetForm.slots.length > 1 ? 'Creating Poll...' : 'Scheduling...'}
+                      </span>
+                    : meetForm.slots.length > 1 ? '📊 Create Poll Meeting' : '📅 Schedule Meeting'
+                  }
+                </button>
               </div>
 
-              {/* Meetings list */}
               <div className="card">
                 <div className="card-head">
                   <div className="card-title">📋 Your Meetings {meetings.length > 0 && <span className="card-sub">({meetings.length})</span>}</div>
@@ -898,10 +1360,6 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
                   </div>
                 </div>
 
-                {(() => {
-                  const now = new Date();
-                  return null; // helper to define filteredMeetings
-                })()}
                 {(() => {
                   const now = new Date();
                   const filteredMeetings = meetings.filter(m => {
@@ -924,7 +1382,6 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
             </div>
           )}
 
-          {/* ── GROUPS ── */}
           {panel === 'groups' && (
             <div>
               <div className="page-head"><div className="page-title">👥 Groups</div><div className="page-sub">Create groups, share join links, manage members.</div></div>
@@ -954,8 +1411,8 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
               {groups.length === 0 ? (
                 <div className="empty"><div className="big">👥</div>No groups yet. Create your first group above.</div>
               ) : groups.map(g => {
-                const pending = g.members.filter(m => m.status === 'pending');
-                const approved = g.members.filter(m => m.status === 'approved');
+                const pending = g.members.filter(m => m.status === 'pending' && m.user);
+                const approved = g.members.filter(m => m.status === 'approved' && m.user);
                 const joinUrl = `${window.location.origin}/join/${g.joinCode}`;
                 return (
                   <div key={g._id} className="card">
@@ -967,7 +1424,26 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
 
                     <div style={{ background: 'var(--blue-light)', border: '1px solid var(--blue-mid)', borderRadius: 8, padding: '10px 14px', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontSize: 12, color: 'var(--blue2)', fontWeight: 600, flex: 1, wordBreak: 'break-all' }}>🔗 {joinUrl}</span>
-                      <button className="btn btn-secondary btn-xs" onClick={() => { navigator.clipboard.writeText(joinUrl); notify('Link copied! 📋', 'ok'); }}>Copy</button>
+                      <button className="btn btn-secondary btn-xs" onClick={() => {
+                        const fallbackCopy = (text) => {
+                          const ta = document.createElement('textarea');
+                          ta.value = text;
+                          ta.style.position = 'fixed';
+                          ta.style.opacity = '0';
+                          document.body.appendChild(ta);
+                          ta.select();
+                          try { document.execCommand('copy'); notify('Link copied! 📋', 'ok'); }
+                          catch { notify('Could not copy — please copy manually', 'err'); }
+                          document.body.removeChild(ta);
+                        };
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                          navigator.clipboard.writeText(joinUrl)
+                            .then(() => notify('Link copied! 📋', 'ok'))
+                            .catch(() => fallbackCopy(joinUrl));
+                        } else {
+                          fallbackCopy(joinUrl);
+                        }
+                      }}>Copy</button>
                     </div>
 
                     {pending.length > 0 && (
@@ -1003,9 +1479,25 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
                           <div className="p-meta">{m.user.email} · {TZ_NAMES[m.user.timezone] || m.user.timezone}</div>
                         </div>
                         {m.role !== 'admin' && (
-                          <div style={{ display: 'flex', gap: 6 }}>
+                          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                             {m.role === 'member' && <button className="btn btn-teal btn-xs" onClick={() => changeRole(g._id, String(m.user._id || m.user), 'co-admin')}>⭐ Co-Admin</button>}
                             {m.role === 'co-admin' && <button className="btn btn-ghost btn-xs" onClick={() => changeRole(g._id, String(m.user._id || m.user), 'member')}>↓ Member</button>}
+                            {/* Grant admin account creation access
+                            {m.user?.email && (() => {
+                              const alreadyGranted = whitelist.some(w => w.email === m.user.email?.toLowerCase());
+                              return !alreadyGranted ? (
+                                <button className="btn btn-ghost btn-xs"
+                                  style={{ color: '#7c3aed', borderColor: '#a78bfa' }}
+                                  title="Allow this member to create an Admin account"
+                                  onClick={() => grantAdminAccessFromGroup(m.user.email, m.user.name)}>
+                                  🔑 Grant Admin Access
+                                </button>
+                              ) : (
+                                <span style={{ fontSize: 10, color: '#7c3aed', fontWeight: 700, padding: '4px 8px', background: '#f5f3ff', borderRadius: 6 }}>
+                                  ✅ Admin Access
+                                </span>
+                              );
+                            })()} */}
                             <button className="btn btn-danger btn-xs" onClick={() => removeMember(g._id, String(m.user._id || m.user))}>✕</button>
                           </div>
                         )}
@@ -1038,13 +1530,17 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
           )}
 
           {panel === 'timezones' && <TimezonesPanel activeTimezones={activeTimezones} onUpdate={onTzUpdate} notify={notify} user={user} />}
-          {panel === 'overlap' && <OverlapFinder participants={groups.flatMap(g => g.members.filter(m => m.status === 'approved').map(m => ({ ...m.user, _id: String(m.user._id || m.user) })))} notify={notify} adminUser={user} />}
-          {panel === 'agenda' && <AgendaPanel meetings={meetings} participants={groups.flatMap(g => g.members.filter(m => m.status === 'approved').map(m => m.user))} notify={notify} />}
-          {panel === 'analytics' && <Analytics meetings={meetings} participants={groups.flatMap(g => g.members.filter(m => m.status === 'approved').map(m => m.user))} />}
-
-          {panel === 'settings' && (
+         {panel === 'overlap' && <OverlapFinder participants={groups.flatMap(g => g.members.filter(m => m.status === 'approved' && m.user).map(m => ({ ...m.user, _id: String(m.user._id || m.user) })))} notify={notify} adminUser={user} />} 
+          {panel === 'agenda' && <AgendaPanel meetings={meetings} participants={groups.flatMap(g => g.members.filter(m => m.status === 'approved' && m.user).map(m => m.user))} notify={notify} />}
+          
+          {panel === 'analytics' && <Analytics meetings={meetings} participants={groups.flatMap(g => g.members.filter(m => m.status === 'approved' && m.user).map(m => m.user))} />}
+         {panel === 'settings' && (
             <div>
               <div className="page-head"><div className="page-title">⚙️ Settings</div></div>
+              <div className="card">
+                <div className="card-title" style={{ marginBottom: 8 }}>👤 Profile</div>
+                <ProfileSettings user={user} notify={notify} onUpdated={(updated) => onProfileUpdate?.(updated)} />
+              </div>
               <div className="card">
                 <div className="card-title" style={{ marginBottom: 16 }}>📧 Email (SMTP) Configuration</div>
                 <SmtpSettings user={user} notify={notify} />
@@ -1058,13 +1554,76 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
                   🔐 Change My Password
                 </button>
               </div>
+
+              {/* ── ADMIN ACCESS CONTROL ── */}
+              <div className="card">
+                <div className="card-title" style={{ marginBottom: 4 }}>🔑 Admin Account Access Control</div>
+                <p style={{ fontSize: 13, color: 'var(--gray5)', marginBottom: 16 }}>
+                  Only emails on this whitelist can register an Admin account. Add an email here to grant someone permission to create an admin account for scheduling meetings.
+                </p>
+
+                {/* Add email form */}
+                <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+                  <input
+                    type="email"
+                    placeholder="Enter email to grant admin access..."
+                    value={whitelistEmail}
+                    onChange={e => setWhitelistEmail(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && addToWhitelist()}
+                    style={{ flex: 2, minWidth: 200 }}
+                  />
+                  <input
+                    type="text"
+                    placeholder="Note (optional, e.g. Lab Director)"
+                    value={whitelistNote}
+                    onChange={e => setWhitelistNote(e.target.value)}
+                    style={{ flex: 1, minWidth: 150 }}
+                  />
+                  <button className="btn btn-primary btn-sm" onClick={addToWhitelist} disabled={whitelistLoading}>
+                    {whitelistLoading ? '⏳ Adding...' : '+ Grant Access'}
+                  </button>
+                </div>
+
+                {/* Whitelist table */}
+                {whitelist.length === 0 ? (
+                  <div style={{ fontSize: 13, color: 'var(--gray4)', textAlign: 'center', padding: 20 }}>No entries yet.</div>
+                ) : (
+                  <div style={{ border: '1px solid var(--gray2)', borderRadius: 8, overflow: 'hidden' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr 1fr auto', background: 'var(--gray1)', padding: '8px 14px', fontSize: 11, fontWeight: 700, color: 'var(--gray5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                      <span>Email</span><span>Note</span><span>Added</span><span></span>
+                    </div>
+                    {whitelist.map((entry, i) => {
+                     const isDefault = ['ritesh.kumar@eq.iitr.ac.in','anant_s@eq.iitr.ac.in','federico.pisano@ngi.no'].includes(entry.email); 
+                      return (
+                        <div key={entry._id || i} style={{ display: 'grid', gridTemplateColumns: '1fr 1.2fr 1fr auto', alignItems: 'center', padding: '10px 14px', borderTop: i === 0 ? 'none' : '1px solid var(--gray2)', background: isDefault ? '#f5f3ff' : '#fff' }}>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--gray8)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {isDefault && <span style={{ fontSize: 9, background: '#7c3aed', color: '#fff', borderRadius: 4, padding: '1px 5px', marginRight: 6, fontWeight: 700 }}>SYSTEM</span>}
+                            {entry.email}
+                          </div>
+                          <div style={{ fontSize: 12, color: 'var(--gray5)' }}>{entry.note || '—'}</div>
+                          <div style={{ fontSize: 11, color: 'var(--gray4)' }}>{entry.createdAt ? new Date(entry.createdAt).toLocaleDateString('en-IN') : '—'}</div>
+                          <div>
+                            {isDefault ? (
+                              <span style={{ fontSize: 11, color: 'var(--gray4)' }}>🔒 Protected</span>
+                            ) : (
+                              <button className="btn btn-danger btn-xs" onClick={() => removeFromWhitelist(entry.email)}>✕ Remove</button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div style={{ marginTop: 12, fontSize: 12, color: 'var(--gray4)', background: 'var(--yellow-light)', border: '1px solid #fde68a', borderRadius: 7, padding: '8px 12px' }}>
+                  ⚠️ You can also grant admin access directly from the <strong>Groups</strong> panel — click the 🔑 Grant Admin Access button next to any group member.
+                </div>
+              </div>
             </div>
           )}
         </main>
       </div>
 
-      {/* ── MODALS ── */}
-      {/* Custom confirm dialog */}
       {confirmDialog && (
         <ConfirmDialog
           message={confirmDialog.message}
@@ -1073,14 +1632,23 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
         />
       )}
 
-      {addParticipantMeeting && (
-        <AddParticipantModal
-          meetingId={addParticipantMeeting._id}
-          onAdded={(updatedMeeting) => setMeetings(prev => prev.map(m => m._id === updatedMeeting._id ? updatedMeeting : m))}
-          onClose={() => setAddParticipantMeeting(null)}
-          notify={notify}
-        />
-      )}
+      {addParticipantMeeting && (() => {
+        const grp = groups.find(g => String(g._id) === String(addParticipantMeeting.group));
+        const groupMembers = grp
+          ? grp.members.filter(m => m.status === 'approved' && m.user).map(m => ({ _id: String(m.user._id || m.user), name: m.user.name, email: m.user.email, timezone: m.user.timezone }))
+          : [];
+        const existingParticipantIds = (addParticipantMeeting.invitedParticipants || []).map(p => String(p._id || p));
+        return (
+          <AddParticipantModal
+            meetingId={addParticipantMeeting._id}
+            existingParticipantIds={existingParticipantIds}
+            groupMembers={groupMembers}
+            onAdded={(updatedMeeting) => setMeetings(prev => prev.map(m => m._id === updatedMeeting._id ? updatedMeeting : m))}
+            onClose={() => setAddParticipantMeeting(null)}
+            notify={notify}
+          />
+        );
+      })()}
 
       {notifyMeeting && (
         <NotifyModal
@@ -1132,6 +1700,20 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
         />
       )}
 
+      {viewPollResults && pollResults[viewPollResults] && (
+        <PollResultsModal
+          meetingId={viewPollResults}
+          pollData={pollResults[viewPollResults]}
+          onClose={() => setViewPollResults(null)}
+          onFinalize={async (mId, slotId) => {
+            const { data } = await meetingsAPI.finalizePoll(mId, slotId);
+            setMeetings(prev => prev.map(m => m._id === mId ? data.meeting : m));
+            notify(data.message, 'ok');
+          }}
+          notify={notify}
+        />
+      )}
+
       {addGroupMember && (
         <AddGroupMemberModal
           groupId={addGroupMember.groupId}
@@ -1141,7 +1723,6 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
         />
       )}
 
-      {/* Live notification toast */}
       {liveNotif && (
         <div style={{ position: 'fixed', bottom: 24, right: 24, width: 300, background: '#fff', border: '1.5px solid var(--blue-mid)', borderRadius: 12, padding: 16, boxShadow: '0 8px 30px rgba(0,0,0,0.12)', zIndex: 1000 }}>
           <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>🔔 {liveNotif.title}</div>
@@ -1150,6 +1731,39 @@ export default function AdminDashboard({ user, onLogout, activeTimezones, onTzUp
         </div>
       )}
     </>
+  );
+}
+
+function ProfileSettings({ user, notify, onUpdated }) {
+  const [name, setName] = useState(user.name || '');
+  const [loading, setLoading] = useState(false);
+
+  const save = async () => {
+    if (!name.trim()) { notify('Name cannot be empty', 'err'); return; }
+    setLoading(true);
+    try {
+      const { authAPI } = await import('../utils/api');
+      const { data } = await authAPI.updateProfile({ name: name.trim() });
+      notify('Name updated ✅ — it will now show everywhere', 'ok');
+      onUpdated?.(data);
+    } catch (err) {
+      notify(err.response?.data?.message || 'Failed to update name', 'err');
+    } finally { setLoading(false); }
+  };
+
+  return (
+    <div>
+      <div className="form-grid">
+        <div className="fg full">
+          <label>Full Name</label>
+          <input value={name} onChange={e => setName(e.target.value)} placeholder="Your full name" />
+        </div>
+      </div>
+      <hr className="divider" />
+      <button className="btn btn-primary btn-sm" onClick={save} disabled={loading || name.trim() === user.name}>
+        {loading ? '⏳ Saving...' : '💾 Save Name'}
+      </button>
+    </div>
   );
 }
 

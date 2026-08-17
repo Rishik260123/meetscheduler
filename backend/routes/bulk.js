@@ -103,7 +103,7 @@ router.post('/import', protect, adminOnly, async (req, res) => {
 
   for (const row of validRows) {
     try {
-      let user = await User.findOne({ email: row.email.toLowerCase() });
+      let user = await User.findOne({ email: row.email.toLowerCase(), role: 'participant' });
       if (!user) {
         const bcrypt = require('bcryptjs');
         const tempPass = await bcrypt.hash(Math.random().toString(36) + Date.now(), 10);

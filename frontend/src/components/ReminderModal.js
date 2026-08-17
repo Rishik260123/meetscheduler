@@ -135,8 +135,11 @@ export default function ReminderModal({ meeting, onClose, notify }) {
           {tab === 'group' && (
             <>
               <div style={{ fontSize: 12, color: 'var(--gray5)', marginBottom: 14 }}>
-                📅 <strong>{meeting.date} at {meeting.time} IST</strong> · Emails sent to all invited participants at each reminder time.
-              </div>
+  {meeting.isPoll && !meeting.pollFinalized
+    ? <>📊 <strong>Poll Meeting</strong> · Time will be confirmed after poll finalization · Emails sent to all invited participants at each reminder time.</>
+    : <>📅 <strong>{meeting.date} at {meeting.time} IST</strong> · Emails sent to all invited participants at each reminder time.</>
+  }
+</div>
 
               <div style={{ marginBottom: 16 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--gray5)', marginBottom: 8 }}>Quick Add:</div>

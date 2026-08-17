@@ -109,7 +109,7 @@ router.put('/:id/role/:userId', protect, async (req, res) => {
   try {
     const group = await Group.findById(req.params.id);
     if (!group) return res.status(404).json({ message: 'Group not found' });
-    if (group.admin.toString() !== req.user._id.toString()) return res.status(403).json({ message: 'Only admin can change roles' });
+    if (!group.isAdminOrCoAdmin(req.user._id)) return res.status(403).json({ message: 'Not authorized' });
 
     const { role } = req.body;
     if (!['co-admin', 'member'].includes(role)) return res.status(400).json({ message: 'Invalid role' });
@@ -136,11 +136,50 @@ router.delete('/:id/member/:userId', protect, async (req, res) => {
   try {
     const group = await Group.findById(req.params.id);
     if (!group) return res.status(404).json({ message: 'Group not found' });
-    if (!group.isAdminOrCoAdmin(req.user._id)) return res.status(403).json({ message: 'Not authorized' });
-    if (group.admin.toString() === req.params.userId) return res.status(400).json({ message: 'Cannot remove group admin' });
 
-    group.members = group.members.filter(m => m.user.toString() !== req.params.userId);
+    const isSelf = String(req.user._id) === String(req.params.userId);
+    const isAdminOrCoAdmin = group.isAdminOrCoAdmin(req.user._id);
+
+    // Allow admin/co-admin to remove anyone, OR participant to remove themselves
+    if (!isAdminOrCoAdmin && !isSelf)
+      return res.status(403).json({ message: 'Not authorized' });
+
+    // Prevent group admin from leaving their own group
+    if (group.admin.toString() === req.params.userId)
+      return res.status(400).json({ message: 'Cannot remove group admin. Delete the group instead.' });
+
+    const removedUserId = req.params.userId;
+
+   // Remove from group
+    const removedMember = group.members.find(m => m.user.toString() === removedUserId);
+    group.members = group.members.filter(m => m.user.toString() !== removedUserId);
     await group.save();
+
+    // Notify the group admin if a co-admin removed someone else (not self-leave)
+    if (!isSelf && String(group.admin) !== String(req.user._id)) {
+      const removedUser = await User.findById(removedUserId).select('name email');
+      await pushNotif(req.io, group.admin, 'group_activity', '➖ Co-Admin Removed a Member',
+        `${req.user.name} removed ${removedUser?.name || 'a member'} (${removedUser?.email || removedUserId}) from "${group.name}"`,
+        { groupId: group._id }
+      );
+    }
+
+    // Remove from all meetings belonging to this group 
+    const Meeting = require('../models/Meeting');
+    const groupMeetings = await Meeting.find({ group: group._id });
+    for (const meeting of groupMeetings) {
+      let changed = false;
+      if (meeting.invitedParticipants.some(id => String(id) === removedUserId)) {
+        meeting.invitedParticipants = meeting.invitedParticipants.filter(id => String(id) !== removedUserId);
+        meeting.rsvps = meeting.rsvps.filter(r => String(r.participant) !== removedUserId);
+        if (meeting.pollResponses) {
+          meeting.pollResponses = meeting.pollResponses.filter(r => String(r.participant) !== removedUserId);
+        }
+        changed = true;
+      }
+      if (changed) await meeting.save();
+    }
+
     res.json({ message: 'Member removed' });
   } catch (err) { res.status(500).json({ message: err.message }); }
 });
@@ -206,8 +245,11 @@ router.post('/:id/add-member', protect, async (req, res) => {
     const User = require('../models/User');
     const bcrypt = require('bcryptjs');
 
-    // Find or create user
-    let user = await User.findOne({ email: email.toLowerCase().trim() });
+    // Find or create user — must match role 'participant' specifically.
+    // Without this, if the same email already exists as an admin account,
+    // findOne({ email }) would return the admin account and add the WRONG
+    // user to the group, making the actual participant unable to see it.
+    let user = await User.findOne({ email: email.toLowerCase().trim(), role: 'participant' });
     if (!user) {
       const tempPass = await bcrypt.hash(Math.random().toString(36) + Date.now(), 10);
       user = await User.create({
@@ -240,7 +282,7 @@ router.post('/:id/add-member', protect, async (req, res) => {
     await group.populate('admin', 'name email');
     await group.populate('members.user', 'name email timezone role');
 
-    // Send join notification to the new member
+   // Send join notification to the new member
     const Notification = require('../models/Notification');
     const notif = await Notification.create({
       user: user._id, type: 'join_approved',
@@ -250,7 +292,15 @@ router.post('/:id/add-member', protect, async (req, res) => {
     });
     if (req.io) req.io.to(String(user._id)).emit('notification', notif.toObject());
 
-    res.json({ message: `${user.name} added successfully`, group });
+    // Notify the group admin if a co-admin performed this action
+    if (String(group.admin) !== String(req.user._id)) {
+      await pushNotif(req.io, group.admin, 'group_activity', '👥 Co-Admin Added a Member',
+        `${req.user.name} added ${user.name} (${user.email}) to "${group.name}"`,
+        { groupId: group._id }
+      );
+    }
+
+    res.json({ message: `${user.name} added successfully`, group }); 
   } catch (err) {
     console.error('Add group member error:', err.message);
     res.status(500).json({ message: err.message });
@@ -264,12 +314,26 @@ router.delete('/:id', protect, async (req, res) => {
     const group = await Group.findById(req.params.id);
     if (!group) return res.status(404).json({ message: 'Group not found' });
 
-    // Only the group admin (creator) can delete it
-    if (String(group.admin) !== String(req.user._id))
-      return res.status(403).json({ message: 'Only the group admin can delete this group' });
+  // Admin or co-admin can delete the group
+    if (!group.isAdminOrCoAdmin(req.user._id))
+      return res.status(403).json({ message: 'Not authorized' });
+
+    // Capture admin + name BEFORE deletion (group won't exist to reference after)
+    const wasDeletedByCoAdmin = String(group.admin) !== String(req.user._id);
+    const groupAdminId = group.admin;
+    const groupName = group.name;
+    const actorName = req.user.name;
 
     await Group.findByIdAndDelete(req.params.id);
-    res.json({ message: `Group "${group.name}" deleted successfully` });
+
+    if (wasDeletedByCoAdmin) {
+      await pushNotif(req.io, groupAdminId, 'group_activity', '🗑️ Co-Admin Deleted Group',
+        `${actorName} deleted the group "${groupName}"`,
+        {}
+      );
+    }
+
+    res.json({ message: `Group "${groupName}" deleted successfully` }); 
   } catch (err) {
     console.error('Delete group error:', err.message);
     res.status(500).json({ message: err.message });
@@ -283,10 +347,19 @@ router.put('/:id', protect, async (req, res) => {
     if (!group) return res.status(404).json({ message: 'Group not found' });
     if (!group.isAdminOrCoAdmin(req.user._id)) return res.status(403).json({ message: 'Not authorized' });
     const { name, description, joinMode } = req.body;
-    if (name) group.name = name;
-    if (description !== undefined) group.description = description;
-    if (joinMode) group.joinMode = joinMode;
+    const changes = [];
+    if (name && name !== group.name) { changes.push(`name to "${name}"`); group.name = name; }
+    if (description !== undefined && description !== group.description) { changes.push('description'); group.description = description; }
+    if (joinMode && joinMode !== group.joinMode) { changes.push(`join mode to ${joinMode}`); group.joinMode = joinMode; }
     await group.save();
+
+    if (changes.length && String(group.admin) !== String(req.user._id)) {
+      await pushNotif(req.io, group.admin, 'group_activity', '⚙️ Co-Admin Updated Group Settings',
+        `${req.user.name} changed ${changes.join(', ')} for "${group.name}"`,
+        { groupId: group._id }
+      );
+    }
+
     res.json(group);
   } catch (err) { res.status(500).json({ message: err.message }); }
 });

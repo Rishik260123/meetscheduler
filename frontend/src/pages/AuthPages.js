@@ -11,6 +11,8 @@ export function LoginPage({ onRegister, onForgot }) {
   const [role, setRole] = useState('participant');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // const [checkingWhitelist, setCheckingWhitelist] = useState(false);
+  // const [preCheckedEmail, setPreCheckedEmail] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault(); setError(''); setLoading(true);
@@ -42,7 +44,7 @@ export function LoginPage({ onRegister, onForgot }) {
         <form onSubmit={handleSubmit}>
           <div className="fg" style={{ marginBottom: 14 }}>
             <label>Email</label>
-            <input type="email" placeholder="you@example.com" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} required />
+            <input type="email" placeholder="you@example.com" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
           </div>
           <div className="fg" style={{ marginBottom: 8 }}>
             <label>Password</label>
@@ -76,6 +78,8 @@ export function RegisterPage({ onLogin }) {
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [checkingWhitelist, setCheckingWhitelist] = useState(false);
+  const [preCheckedEmail, setPreCheckedEmail] = useState('');
 
   const verifySmtp = async () => {
     if (!form.smtpUser || !form.smtpPass) { setError('Enter Gmail and App Password first'); return; }
@@ -116,7 +120,8 @@ export function RegisterPage({ onLogin }) {
             <div style={{ fontSize: 12, color: 'var(--gray5)', lineHeight: 1.5 }}>View your scheduled meetings, RSVP, join groups via link</div>
           </div>
         </div>
-        <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }} disabled={!role} onClick={() => setStep(2)}>
+        <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }} disabled={!role}
+          onClick={() => setStep(2)}>
           Continue as {role || '...'} →
         </button>
         <div className="auth-footer">Already have an account? <span className="link-btn" onClick={onLogin}>Sign in</span></div>
@@ -144,7 +149,7 @@ export function RegisterPage({ onLogin }) {
           <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--gray5)', marginBottom: 10 }}>1. Basic Information</div>
           <div className="form-grid">
             <div className="fg full"><label>Full Name *</label><input placeholder="Your Name" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
-            <div className="fg full"><label>Email *</label><input type="email" placeholder="you@example.com" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></div>
+            <div className="fg full"><label>Email *</label><input type="email" placeholder="you@example.com" value={form.email || preCheckedEmail} onChange={e => setForm({ ...form, email: e.target.value })} /></div>
             <div className="fg"><label>Password *</label><input type="password" placeholder="Min 6 chars" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} /></div>
             <div className="fg"><label>Confirm Password *</label><input type="password" placeholder="Repeat password" value={form.confirmPassword} onChange={e => setForm({ ...form, confirmPassword: e.target.value })} /></div>
           </div>
@@ -152,6 +157,10 @@ export function RegisterPage({ onLogin }) {
 
         {/* Admin SMTP */}
         {role === 'admin' && (
+          <>
+          <div style={{ marginBottom: 12, background: '#f5f3ff', border: '1px solid #a78bfa', borderRadius: 8, padding: '10px 14px', fontSize: 12, color: '#7c3aed' }}>
+            🔑 Admin accounts are restricted. Only pre-approved email addresses can register as Admin. If your email was not approved, registration will fail.
+          </div>
           <div style={{ marginBottom: 14, background: 'var(--blue-light)', border: '1px solid var(--blue-mid)', borderRadius: 10, padding: 16 }}>
             <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--blue2)', marginBottom: 4 }}>2. Your Gmail for Sending Invites</div>
             <div style={{ fontSize: 11, color: 'var(--gray5)', marginBottom: 12 }}>Meeting invites will be sent from your own Gmail. Credentials are encrypted and never exposed.</div>
@@ -173,6 +182,7 @@ export function RegisterPage({ onLogin }) {
               How to get App Password: Google Account → Security → 2-Step Verification → App Passwords → Mail → Generate
             </div>
           </div>
+          </>
         )}
 
         {/* Timezone — city search */}
@@ -200,6 +210,7 @@ export function RegisterPage({ onLogin }) {
 // ─── FORGOT PASSWORD — OTP based ─────────────────────────────────────────────
 export function ForgotPasswordPage({ onBack }) {
   const [step, setStep] = useState(1); // 1=enter email, 2=enter OTP+new password, 3=done
+  const [role, setRole] = useState('participant');
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -212,7 +223,7 @@ export function ForgotPasswordPage({ onBack }) {
     if (!email) { setError('Enter your email address'); return; }
     setError(''); setLoading(true);
     try {
-      await authAPI.forgotPasswordOtp(email);
+      await authAPI.forgotPasswordOtp(email,role);
       setStep(2);
     } catch (err) { setError(err.response?.data?.message || 'Failed to send OTP'); }
     finally { setLoading(false); }
@@ -225,7 +236,7 @@ export function ForgotPasswordPage({ onBack }) {
     if (newPassword !== confirmPassword) { setError('Passwords do not match'); return; }
     setError(''); setLoading(true);
     try {
-      await authAPI.resetPasswordOtp(email, otp, newPassword);
+      await authAPI.resetPasswordOtp(email, otp,newPassword,role);
       setStep(3);
     } catch (err) { setError(err.response?.data?.message || 'Reset failed. Check your OTP and try again.'); }
     finally { setLoading(false); }
@@ -243,11 +254,53 @@ export function ForgotPasswordPage({ onBack }) {
               Enter your registered email. We'll send a <strong>6-digit OTP</strong> to reset your password.
             </p>
             {error && <div className="auth-error">{error}</div>}
-            <div className="fg" style={{ marginBottom: 20 }}>
-              <label>Email Address</label>
-              <input type="email" placeholder="you@example.com" value={email}
-                onChange={e => setEmail(e.target.value)} required />
-            </div>
+            <div style={{ display: 'flex', gap: 10, marginBottom: 15 }}>
+
+    <button
+        type="button"
+        onClick={() => setRole('admin')}
+        style={{
+            background: role === 'admin' ? '#2563eb' : '#eee',
+            color: role === 'admin' ? '#fff' : '#000',
+            padding: '8px 16px',
+            border: 'none',
+            borderRadius: 6,
+            cursor: 'pointer'
+        }}
+    >
+        👑 Admin
+    </button>
+
+    <button
+        type="button"
+        onClick={() => setRole('participant')}
+        style={{
+            background: role === 'participant' ? '#2563eb' : '#eee',
+            color: role === 'participant' ? '#fff' : '#000',
+            padding: '8px 16px',
+            border: 'none',
+            borderRadius: 6,
+            cursor: 'pointer'
+        }}
+    >
+        👤 Participant
+    </button>
+
+</div>
+
+<div className="fg" style={{ marginBottom: 20 }}>
+
+    <label>Email Address</label>
+
+    <input
+        type="email"
+        placeholder="you@example.com"
+        value={email}
+        onChange={e => setEmail(e.target.value)}
+        required
+    />
+
+</div>
             <button type="submit" className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }} disabled={loading}>
               {loading ? 'Sending OTP...' : '📧 Send OTP to My Email'}
             </button>

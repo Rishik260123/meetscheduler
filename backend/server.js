@@ -5,7 +5,17 @@ const cors = require('cors');
 const dotenv = require('dotenv');
 const connectDB = require('./config/db');
 
+// const dns = require('dns');// temp add
+
 dotenv.config();
+// //abhi temp add on const dns = require('dns');
+
+// dns.setServers([
+//   '8.8.8.8',
+//   '8.8.4.4'
+// ]);/////over
+
+
 connectDB();
 
 const app = express();
@@ -13,7 +23,11 @@ app.set('trust proxy', 1);
 
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: { origin: ['http://localhost:3000'], methods: ['GET', 'POST'], credentials: true }
+  cors: {
+    origin: process.env.FRONTEND_URL || "http://13.205.195.141",
+    methods: ["GET", "POST"],
+    credentials: true
+  }
 });
 
 global._io = io;
@@ -22,7 +36,7 @@ io.on('connection', (socket) => {
 });
 
 app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:3000', credentials: true,
+ origin: process.env.FRONTEND_URL || 'http://13.205.195.141', credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
@@ -38,6 +52,7 @@ app.use('/api/bulk', require('./routes/bulk'));
 app.use('/api/reminders', require('./routes/reminders'));
 app.use('/api/credentials', require('./routes/credentials'));
 app.use('/api/rsvp', require('./routes/rsvp'));
+app.use('/api/poll-vote', require('./routes/poll_vote'));
 
 app.get('/', (req, res) => res.json({ message: 'MeetSync v2 API 🚀' }));
 app.use((err, req, res, next) => { console.error(err.stack); res.status(500).json({ message: 'Server Error' }); });

@@ -61,6 +61,17 @@ export default function TimezonesPanel({ activeTimezones, onUpdate, notify, user
     try {
       await API.put('/auth/profile', { timezone: newProfileTz });
       setProfileTz(newProfileTz);
+
+      // ── KEY FIX: persist timezone into localStorage so it survives refresh ──
+      try {
+        const stored = localStorage.getItem('ms_user');
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          parsed.timezone = newProfileTz;
+          localStorage.setItem('ms_user', JSON.stringify(parsed));
+        }
+      } catch {}
+
       notify(`Profile timezone updated to ${TZ_NAMES[newProfileTz] || newProfileTz} ✅`, 'ok');
       setEditingProfile(false);
       setNewProfileTz('');

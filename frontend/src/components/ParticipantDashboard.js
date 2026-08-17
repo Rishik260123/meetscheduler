@@ -6,6 +6,7 @@ import ChangePasswordModal from './ChangePasswordModal';
 import { TZ_NAMES } from '../utils/timezones';
 import NotificationPanel from './NotificationPanel';
 import TimezonesPanel from './TimezonesPanel';
+import API from '../utils/api';
 
 // Fix 6: Replace 🏃 with a proper "already in" icon
 const RSVP_CFG = {
@@ -15,10 +16,157 @@ const RSVP_CFG = {
   already_in: { emoji: '👤', label: 'Already in',  color: '#0891b2', bg: '#ecfeff', border: '#a5f3fc' },
 };
 
-export default function ParticipantDashboard({ user, onLogout, notify, socket }) {
+// ─── ADD GROUP MEMBER MODAL (for co-admins) ───────────────────────────────────
+function AddGroupMemberModal({ groupId, onAdded, onClose, notify }) {
+  const [form, setForm] = useState({ name: '', email: '', timezone: 'Asia/Kolkata' });
+  const [loading, setLoading] = useState(false);
+
+  const handleAdd = async () => {
+    if (!form.name || !form.email) { notify('Name and email required', 'err'); return; }
+    if (!form.email.includes('@')) { notify('Enter a valid email', 'err'); return; }
+    setLoading(true);
+    try {
+      const { data } = await API.post(`/groups/${groupId}/add-member`, form);
+      onAdded(data.group);
+      notify(`${form.name} added to group ✅`, 'ok');
+      onClose();
+    } catch (err) {
+      notify(err.response?.data?.message || 'Failed to add member', 'err');
+    } finally { setLoading(false); }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 420 }}>
+        <div className="modal-head">
+          <div className="modal-title">➕ Add Member to Group</div>
+          <button className="modal-close" onClick={onClose}>✕</button>
+        </div>
+        <div className="modal-body">
+          <p style={{ fontSize: 13, color: 'var(--gray5)', marginBottom: 16 }}>
+            Manually add a participant to this group. If they don't have an account, one will be created automatically.
+          </p>
+          <div className="form-grid">
+            <div className="fg full">
+              <label>Full Name *</label>
+              <input placeholder="e.g. Jane Doe" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+            </div>
+            <div className="fg full">
+              <label>Email Address *</label>
+              <input type="email" placeholder="jane@example.com" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
+            </div>
+          </div>
+          <hr className="divider" />
+          <div className="flex gap8">
+            <button className="btn btn-primary" onClick={handleAdd} disabled={loading}>
+              {loading ? 'Adding...' : '+ Add to Group'}
+            </button>
+            <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AddParticipantToMeetingModal({ meetingId, existingParticipantIds, groupMembers, onAdded, onClose, notify }) {
+  const availableMembers = (groupMembers || []).filter(gm => !existingParticipantIds.includes(String(gm._id)));
+  const [mode, setMode] = useState(availableMembers.length ? 'group' : 'manual');
+  const [selectedMemberId, setSelectedMemberId] = useState('');
+  const [form, setForm] = useState({ name: '', email: '' });
+  const [loading, setLoading] = useState(false);
+
+  const handleAdd = async () => {
+    let payload;
+    if (mode === 'group') {
+      const member = availableMembers.find(m => String(m._id) === selectedMemberId);
+      if (!member) { notify('Select a group member', 'err'); return; }
+      payload = { name: member.name, email: member.email, timezone: member.timezone || 'Asia/Kolkata' };
+    } else {
+      if (!form.name || !form.email) { notify('Name and email required', 'err'); return; }
+      payload = { ...form, timezone: 'Asia/Kolkata' };
+    }
+    setLoading(true);
+    try {
+      const { data } = await API.post(`/meetings/${meetingId}/add-participant`, payload);
+      onAdded(data.meeting);
+      notify(`${payload.name} added ✅`, 'ok');
+      onClose();
+    } catch (err) {
+      notify(err.response?.data?.message || 'Failed to add', 'err');
+    } finally { setLoading(false); }
+  };
+
+  return (
+    <div className="modal-overlay" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal" style={{ maxWidth: 440 }}>
+        <div className="modal-head">
+          <div className="modal-title">➕ Add Participant</div>
+          <button className="modal-close" onClick={onClose}>✕</button>
+        </div>
+        <div className="modal-body">
+          {availableMembers.length > 0 && (
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+              <button className={`btn btn-sm ${mode === 'group' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setMode('group')}>👥 From Group</button>
+              <button className={`btn btn-sm ${mode === 'manual' ? 'btn-primary' : 'btn-ghost'}`} onClick={() => setMode('manual')}>✍️ Manual Entry</button>
+            </div>
+          )}
+
+          {mode === 'group' && availableMembers.length > 0 ? (
+            <div className="fg full">
+              <label>Select Group Member</label>
+              <select value={selectedMemberId} onChange={e => setSelectedMemberId(e.target.value)}>
+                <option value="">— Choose a member —</option>
+                {availableMembers.map(m => (
+                  <option key={m._id} value={m._id}>{m.name} ({m.email})</option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <>
+              <p style={{ fontSize: 13, color: 'var(--gray5)', marginBottom: 16 }}>
+                Add someone directly to this meeting. If they don't have an account, one will be created for them.
+              </p>
+              <div className="form-grid">
+                <div className="fg full">
+                  <label>Full Name *</label>
+                  <input placeholder="Jane Doe" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+                </div>
+                <div className="fg full">
+                  <label>Email *</label>
+                  <input type="email" placeholder="jane@example.com" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
+                </div>
+              </div>
+            </>
+          )}
+
+          <hr className="divider" />
+          <div className="flex gap8">
+            <button className="btn btn-primary" onClick={handleAdd} disabled={loading}>
+              {loading ? 'Adding...' : '+ Add to Meeting'}
+            </button>
+            <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function ParticipantDashboard({ user, onLogout, notify, socket, onProfileUpdate }) {
   const [meetings, setMeetings] = useState([]);
   const [groups, setGroups] = useState([]);
-  const [panel, setPanel] = useState('meetings');
+  const getInitialPanel = () => {
+  const hash = window.location.hash.replace('#', '');
+  const valid = ['meetings', 'groups', 'join', 'timezones', 'settings'];
+  return valid.includes(hash) ? hash : 'meetings';
+};
+const [panel, setPanel] = useState(getInitialPanel);
+const navigateTo = (p) => {
+  setPanel(p);
+  window.location.hash = p;
+};
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [meetingFilter, setMeetingFilter] = useState('upcoming');
   const [joinCode, setJoinCode] = useState('');
   const [joinInfo, setJoinInfo] = useState(null);
@@ -27,14 +175,22 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
   const [showNotifs, setShowNotifs] = useState(false);
   const [liveNotif, setLiveNotif] = useState(null);
   const [reminderMeeting, setReminderMeeting] = useState(null);
+  const [pollVotes, setPollVotes] = useState({});   // meetingId → { slotId: status }
+  const [submittingPoll, setSubmittingPoll] = useState({});  // meetingId → bool
   const [showChangePassword, setShowChangePassword] = useState(false);
-  const [istTime, setIstTime] = useState('');
+  const [addGroupMember, setAddGroupMember] = useState(null);
+  const [addParticipantMeeting, setAddParticipantMeeting] = useState(null);
+  const [headerTime, setHeaderTime] = useState('');
   const [activeTimezones, setActiveTimezones] = useState(
     user?.activeTimezones?.length ? user.activeTimezones : ['Asia/Kolkata', 'America/New_York', 'Europe/London']
   );
 
   useEffect(() => {
-    const tick = () => setIstTime(new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date()));
+    const tz = user?.timezone || 'Asia/Kolkata';
+    const tick = () => {
+      const timeStr = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date());
+      setHeaderTime(timeStr);
+    };
     tick(); const id = setInterval(tick, 1000); return () => clearInterval(id);
   }, []);
 
@@ -73,6 +229,16 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
     } catch { notify('RSVP failed', 'err'); }
   };
 
+  const removeGroupMember = async (groupId, userId) => {
+    try {
+      await groupsAPI.removeMember(groupId, userId);
+      groupsAPI.getAll().then(r => setGroups(r.data)).catch(() => {});
+      notify('Member removed', 'info');
+    } catch (err) {
+      notify(err.response?.data?.message || 'Failed to remove member', 'err');
+    }
+  };
+
   const lookupJoinCode = async () => {
     if (!joinCode.trim()) return;
     try {
@@ -90,6 +256,22 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
       groupsAPI.getAll().then(r => setGroups(r.data));
     } catch (err) { notify(err.response?.data?.message || 'Failed to join', 'err'); }
     finally { setJoining(false); }
+  };
+
+  const submitPollVotes = async (meetingId) => {
+    const votes = pollVotes[meetingId];
+    if (!votes || Object.keys(votes).length === 0) { notify('Please vote on at least one slot', 'err'); return; }
+    setSubmittingPoll(prev => ({ ...prev, [meetingId]: true }));
+    try {
+      const voteArray = Object.entries(votes).map(([slotId, status]) => ({ slotId, status }));
+      const { data } = await meetingsAPI.submitPollVote(meetingId, voteArray);
+      setMeetings(prev => prev.map(m => m._id === meetingId ? data.meeting : m));
+      notify('Your availability votes saved! ✅', 'ok');
+    } catch (err) {
+      notify(err.response?.data?.message || 'Failed to submit votes', 'err');
+    } finally {
+      setSubmittingPoll(prev => ({ ...prev, [meetingId]: false }));
+    }
   };
 
   const getMyRsvp = (m) => {
@@ -133,6 +315,8 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
             : <>
                 {m.priority === 'urgent' && <span className="badge badge-red">🔴 Urgent</span>}
                 {m.priority === 'high' && <span className="badge badge-yellow">🟡 High</span>}
+                {m.isPoll && !m.pollFinalized && <span className="badge badge-indigo">📊 Poll</span>}
+                {m.isPoll && m.pollFinalized && <span className="badge badge-green">✅ Confirmed</span>}
               </>
           }
         </div>
@@ -140,7 +324,7 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
         {/* Local time block — only for upcoming */}
         {!completed && (
           <div style={{ marginLeft: 12, marginBottom: 8, background: 'var(--blue-light)', border: '1px solid var(--blue-mid)', borderRadius: 7, padding: '8px 12px', display: 'inline-block' }}>
-            <div style={{ fontSize: 11, color: 'var(--blue2)', fontWeight: 700 }}>🕐 Your Local Time</div>
+            <div style={{ fontSize: 11, color: 'var(--blue2)', fontWeight: 700 }}>🕐 Meeting Time</div>
             <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--blue)' }}>{localTime}</div>
             <div style={{ fontSize: 10, color: 'var(--gray4)' }}>{TZ_NAMES[user.timezone] || user.timezone}</div>
           </div>
@@ -148,7 +332,7 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
 
         <div className="mc-meta">
           <div className="mc-meta-item">📅 {m.date}</div>
-          <div className="mc-meta-item">⏰ {m.time} IST</div>
+          <div className="mc-meta-item">⏰ {localTime}</div>
           <div className="mc-meta-item">⏱ {m.duration}min</div>
           <div className="mc-meta-item">📡 {m.platform}</div>
           {m.admin && <div className="mc-meta-item">👤 By {m.admin.name}</div>}
@@ -159,8 +343,71 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
           )}
         </div>
 
-        {/* RSVP — only for upcoming */}
-        {!completed && (
+        {/* Poll voting UI — only for upcoming poll meetings */}
+        {!completed && m.isPoll && !m.pollFinalized && (
+          <div style={{ marginLeft: 12, marginTop: 12, borderTop: '1px solid var(--gray2)', paddingTop: 12 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: '#7c3aed', marginBottom: 10 }}>
+              📊 VOTE ON TIME SLOTS:
+              {m.pollDeadline && <span style={{ fontWeight: 400, color: 'var(--gray5)', marginLeft: 8, fontSize: 11 }}>Deadline: {new Date(m.pollDeadline).toLocaleString('en-IN', { timeZone: user.timezone || 'Asia/Kolkata', dateStyle: 'short', timeStyle: 'short' })}</span>}
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ borderCollapse: 'collapse', minWidth: 400 }}>
+                <thead>
+                  <tr style={{ background: '#f5f3ff' }}>
+                    <th style={{ padding: '7px 10px', textAlign: 'left', fontSize: 11, color: '#7c3aed', fontWeight: 700 }}>Date & Time (Your Timezone)</th>
+                    {['✅ Yes', '❌ No', '🤔 Maybe'].map(l => <th key={l} style={{ padding: '7px 8px', fontSize: 11, color: 'var(--gray5)', textAlign: 'center', fontWeight: 700 }}>{l}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {(m.pollSlots || []).map(slot => {
+                   const localSlotTime = (() => { try { return new Intl.DateTimeFormat('en-US', { timeZone: user.timezone || 'Asia/Kolkata', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(`${slot.date}T${slot.time}:00+05:30`)); } catch { return `${slot.date} ${slot.time}`; } })(); 
+                    const existingResp = (m.pollResponses || []).find(r => String(r.participant?._id || r.participant) === String(user._id));
+                    const existingVote = existingResp?.votes?.find(v => String(v.slotId) === String(slot._id))?.status;
+                    const current = (pollVotes[m._id] || {})[slot._id] || existingVote || null;
+                    return (
+                      <tr key={slot._id} style={{ borderTop: '1px solid var(--gray2)' }}>
+                       <td style={{ padding: '8px 10px', fontSize: 12 }}>
+                          <div style={{ fontWeight: 800, fontSize: 13, color: 'var(--gray9)' }}>{localSlotTime}</div>
+                          <div style={{ fontSize: 10, color: 'var(--gray4)', marginTop: 2 }}>{slot.date} {slot.time} IST</div>
+                        </td> 
+                        {['yes', 'no', 'maybe'].map(st => {
+                          const cfg = { yes: { bg: '#dcfce7', color: '#16a34a', border: '#86efac' }, no: { bg: '#fee2e2', color: '#dc2626', border: '#fca5a5' }, maybe: { bg: '#fef3c7', color: '#d97706', border: '#fcd34d' } }[st];
+                          return (
+                            <td key={st} style={{ padding: '6px 4px', textAlign: 'center' }}>
+                              <button style={{ width: 32, height: 32, borderRadius: '50%', border: `2px solid ${current === st ? cfg.color : cfg.border}`, background: current === st ? cfg.color : cfg.bg, cursor: 'pointer', fontSize: 14, transition: 'all 0.15s' }}
+                                onClick={() => setPollVotes(prev => ({ ...prev, [m._id]: { ...(prev[m._id] || {}), [slot._id]: st } }))}>
+                                {current === st ? { yes: '✅', no: '❌', maybe: '🤔' }[st] : <span style={{ color: cfg.color, fontWeight: 700, fontSize: 11 }}>{st[0].toUpperCase()}</span>}
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div style={{ marginTop: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
+              <button className="btn btn-primary btn-sm" onClick={() => submitPollVotes(m._id)} disabled={submittingPoll[m._id]}>
+                {submittingPoll[m._id] ? '⏳ Saving...' : '✅ Submit Availability'}
+              </button>
+              {(() => { const r = (m.pollResponses || []).find(r2 => String(r2.participant?._id || r2.participant) === String(user._id)); return r ? <span style={{ fontSize: 12, color: 'var(--green)' }}>✔ Last submitted {new Date(r.submittedAt).toLocaleDateString()}</span> : null; })()}
+            </div>
+          </div>
+        )}
+
+        {/* Poll finalized — show confirmed time */}
+        {m.isPoll && m.pollFinalized && (
+          <div style={{ marginLeft: 12, marginTop: 10, background: '#f0fdf4', border: '1.5px solid #86efac', borderRadius: 8, padding: '10px 14px', fontSize: 13, color: '#16a34a', fontWeight: 700 }}>
+            ✅ Meeting confirmed: {getLocalTime(m.date, m.time)}
+            <div style={{ fontSize: 11, color: '#64748b', fontWeight: 400, marginTop: 3 }}>
+              {TZ_NAMES[user.timezone] || user.timezone} · IST: {m.date} {m.time}
+            </div>
+          </div>
+        )}
+
+        {/* Regular RSVP — only for upcoming non-poll meetings */}
+        {!completed && !m.isPoll && (
           <div style={{ marginLeft: 12, marginTop: 10 }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--gray5)', marginBottom: 8 }}>YOUR REPLY:</div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -198,18 +445,7 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
             <button className="btn btn-ghost btn-sm" onClick={() => downloadICS(m)}>📅 Add to Calendar</button>
             <a href={getGoogleCalendarUrl(m)} target="_blank" rel="noreferrer" className="btn btn-ghost btn-sm">🟢 Google Calendar</a>
             {canManage && (
-              <button className="btn btn-secondary btn-sm"
-                onClick={async () => {
-                  const name = window.prompt('Participant name:');
-                  const email = window.prompt('Participant email:');
-                  if (!name || !email) return;
-                  try {
-                    const { default: API } = await import('../utils/api');
-                    await API.post(`/meetings/${m._id}/add-participant`, { name, email, timezone: 'Asia/Kolkata' });
-                    meetingsAPI.getAll().then(r => setMeetings(r.data));
-                    notify(`${name} added ✅`, 'ok');
-                  } catch { notify('Failed to add', 'err'); }
-                }}>
+              <button className="btn btn-secondary btn-sm" onClick={() => setAddParticipantMeeting(m)}>
                 ➕ Add Person
               </button>
             )}
@@ -246,8 +482,19 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
   return (
     <>
       <header className="topbar">
-        <div className="logo">Meeting<em> Scheduler</em></div>
-        <div className="topbar-ist">🇮🇳 IST {istTime}</div>
+        <button className="mobile-menu-btn" onClick={() => setMobileSidebarOpen(v => !v)} aria-label="Menu">☰</button>
+        <div className="logo" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+  <img src="/ecg_lab.png" alt="ECG Lab" style={{ height: 52, width: 'auto', objectFit: 'contain' }} />
+  <span style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.3px' }}>Meeting<em> Scheduler</em></span>
+</div>
+        <div className="topbar-ist" title={user?.timezone || 'Asia/Kolkata'}>
+          {(() => {
+            const tz = user?.timezone || 'Asia/Kolkata';
+            const flag = tz.startsWith('Asia/Kolkata') ? '🇮🇳' : tz.startsWith('America/') ? '🌎' : tz.startsWith('Europe/') ? '🌍' : tz.startsWith('Asia/') ? '🌏' : '🌐';
+            const tzShort = TZ_NAMES[tz]?.match(/[(]([^)]+)[)]/)?.[1] || tz.split('/')[1] || tz;
+            return `${flag} ${tzShort} ${headerTime}`;
+          })()}
+        </div>
         <span className="badge badge-blue">👤 Participant</span>
         <div className="topbar-user">{user.name}</div>
         <div style={{ position: 'relative' }}>
@@ -260,14 +507,15 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
       </header>
 
       <div className="layout">
-        <nav className="sidebar">
+        <div className={`sidebar-overlay ${mobileSidebarOpen ? 'mobile-open' : ''}`} onClick={() => setMobileSidebarOpen(false)} />
+        <nav className={`sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`}>
           <div className="sidebar-section">Main</div>
-          <button className={`nav-btn ${panel === 'meetings' ? 'active' : ''}`} onClick={() => setPanel('meetings')}><span className="ni">📅</span>My Meetings</button>
-          <button className={`nav-btn ${panel === 'groups' ? 'active' : ''}`} onClick={() => setPanel('groups')}><span className="ni">👥</span>My Groups</button>
-          <button className={`nav-btn ${panel === 'join' ? 'active' : ''}`} onClick={() => setPanel('join')}><span className="ni">🔗</span>Join a Group</button>
-          <button className={`nav-btn ${panel === 'timezones' ? 'active' : ''}`} onClick={() => setPanel('timezones')}><span className="ni">🌍</span>Time Zones</button>
+          <button className={`nav-btn ${panel === 'meetings' ? 'active' : ''}`} onClick={() => { navigateTo('meetings'); setMobileSidebarOpen(false); }}><span className="ni">📅</span>My Meetings</button>
+<button className={`nav-btn ${panel === 'groups' ? 'active' : ''}`} onClick={() => { navigateTo('groups'); setMobileSidebarOpen(false); }}><span className="ni">👥</span>My Groups</button>
+<button className={`nav-btn ${panel === 'join' ? 'active' : ''}`} onClick={() => { navigateTo('join'); setMobileSidebarOpen(false); }}><span className="ni">🔗</span>Join a Group</button>
+<button className={`nav-btn ${panel === 'timezones' ? 'active' : ''}`} onClick={() => { navigateTo('timezones'); setMobileSidebarOpen(false); }}><span className="ni">🌍</span>Time Zones</button>
           <hr className="nav-divider" />
-          <button className={`nav-btn ${panel === 'settings' ? 'active' : ''}`} onClick={() => setPanel('settings')}><span className="ni">⚙️</span>Settings</button>
+          <button className={`nav-btn ${panel === 'settings' ? 'active' : ''}`} onClick={() => { navigateTo('settings'); setMobileSidebarOpen(false); }}><span className="ni">⚙️</span>Settings</button>
         </nav>
 
         <main className="content">
@@ -336,29 +584,64 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
               {groups.length === 0 ? (
                 <div className="empty"><div className="big">👥</div>Not in any groups yet. <button className="link-btn" onClick={() => setPanel('join')}>Join a group</button></div>
               ) : groups.map(g => {
-                const myMember = g.members.find(m => String(m.user._id || m.user) === String(user._id));
-                const approved = g.members.filter(m => m.status === 'approved');
+                const myMember = g.members.find(m => m.user && String(m.user._id || m.user) === String(user._id));
+                const approved = g.members.filter(m => m.status === 'approved' && m.user);
+                const isCoAdmin = myMember?.role === 'co-admin';
+                const joinUrl = `${window.location.origin}/join/${g.joinCode}`;
+
+                const copyJoinLink = () => {
+                  if (navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(joinUrl)
+                      .then(() => notify('Join link copied! 📋', 'ok'))
+                      .catch(() => fallbackCopy(joinUrl));
+                  } else {
+                    fallbackCopy(joinUrl);
+                  }
+                };
+                const fallbackCopy = (text) => {
+                  const ta = document.createElement('textarea');
+                  ta.value = text;
+                  ta.style.position = 'fixed';
+                  ta.style.opacity = '0';
+                  document.body.appendChild(ta);
+                  ta.select();
+                  try { document.execCommand('copy'); notify('Join link copied! 📋', 'ok'); }
+                  catch { notify('Could not copy — please copy manually', 'err'); }
+                  document.body.removeChild(ta);
+                };
+
                 return (
                   <div key={g._id} className="card">
                     <div className="card-head">
                       <div className="card-title">{g.name}</div>
-                      <span className={`badge ${myMember?.role === 'co-admin' ? 'badge-teal' : 'badge-blue'}`}>
-                        {myMember?.role === 'co-admin' ? '⭐ Co-Admin' : '👤 Member'}
+                      <span className={`badge ${isCoAdmin ? 'badge-teal' : 'badge-blue'}`}>
+                        {isCoAdmin ? '⭐ Co-Admin' : '👤 Member'}
                       </span>
                     </div>
                     {g.description && <p style={{ fontSize: 13, color: 'var(--gray5)', marginBottom: 10 }}>{g.description}</p>}
                     <div style={{ fontSize: 12, color: 'var(--gray5)', marginBottom: 10 }}>👑 Admin: {g.admin?.name} · {approved.length} members</div>
 
-                    {/* Co-admins can see the full member list */}
-                    {myMember?.role === 'co-admin' && approved.length > 0 && (
+                    {/* Co-admins can see join link and copy it */}
+                    {isCoAdmin && (
+                      <div style={{ background: 'var(--blue-light)', border: '1px solid var(--blue-mid)', borderRadius: 8, padding: '10px 14px', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontSize: 12, color: 'var(--blue2)', fontWeight: 600, flex: 1, wordBreak: 'break-all' }}>🔗 {joinUrl}</span>
+                        <button className="btn btn-secondary btn-xs" onClick={copyJoinLink}>Copy</button>
+                      </div>
+                    )}
+
+                    {/* Co-admins can see the full member list with remove power */}
+                    {isCoAdmin && approved.length > 0 && (
                       <div style={{ border: '1px solid var(--gray2)', borderRadius: 8, overflow: 'hidden', marginBottom: 8 }}>
                         <div style={{ background: 'var(--gray1)', padding: '7px 14px', fontSize: 11, fontWeight: 700, color: 'var(--gray5)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
                           ⭐ Co-Admin View — All Members ({approved.length})
                         </div>
-                        {approved.map((m, i) => {
+                        {approved.filter(m => m.user).map((m, i) => {
                           const u = m.user;
+                          const uId = String(u._id || u);
+                          const isSelf = uId === String(user._id);
+                          const isGroupAdmin = m.role === 'admin';
                           return (
-                            <div key={String(u._id || u)} style={{
+                            <div key={uId} style={{
                               display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
                               borderBottom: i < approved.length - 1 ? '1px solid var(--gray2)' : 'none',
                               background: '#fff',
@@ -370,19 +653,26 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
                               <div style={{ flex: 1, minWidth: 0 }}>
                                 <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--gray8)' }}>
                                   {u.name}
-                                  {String(u._id || u) === String(user._id) && (
-                                    <span style={{ fontSize: 10, color: 'var(--gray4)', marginLeft: 6 }}>(you)</span>
-                                  )}
+                                  {isSelf && <span style={{ fontSize: 10, color: 'var(--gray4)', marginLeft: 6 }}>(you)</span>}
                                 </div>
                                 <div style={{ fontSize: 11, color: 'var(--gray4)' }}>{u.email}</div>
                               </div>
-                              <div style={{ textAlign: 'right' }}>
-                                <span className={`badge ${m.role === 'admin' ? 'badge-indigo' : m.role === 'co-admin' ? 'badge-teal' : 'badge-blue'}`} style={{ fontSize: 10 }}>
-                                  {m.role === 'admin' ? '👑 Admin' : m.role === 'co-admin' ? '⭐ Co-Admin' : '👤 Member'}
-                                </span>
-                                <div style={{ fontSize: 10, color: 'var(--gray4)', marginTop: 3 }}>
-                                  {TZ_NAMES[u.timezone]?.split('(')[1]?.replace(')', '') || u.timezone?.split('/')[1] || ''}
+                              <div style={{ textAlign: 'right', display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <div>
+                                  <span className={`badge ${m.role === 'admin' ? 'badge-indigo' : m.role === 'co-admin' ? 'badge-teal' : 'badge-blue'}`} style={{ fontSize: 10 }}>
+                                    {m.role === 'admin' ? '👑 Admin' : m.role === 'co-admin' ? '⭐ Co-Admin' : '👤 Member'}
+                                  </span>
+                                  <div style={{ fontSize: 10, color: 'var(--gray4)', marginTop: 3 }}>
+                                    {TZ_NAMES[u.timezone]?.split('(')[1]?.replace(')', '') || u.timezone?.split('/')[1] || ''}
+                                  </div>
                                 </div>
+                                {/* Co-admin can remove anyone except the group admin */}
+                                {!isGroupAdmin && (
+                                  <button className="btn btn-danger btn-xs" title="Remove from group"
+                                    onClick={() => removeGroupMember(g._id, uId)}>
+                                    ✕
+                                  </button>
+                                )}
                               </div>
                             </div>
                           );
@@ -390,9 +680,64 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
                       </div>
                     )}
 
+                    {/* Co-admin full action buttons */}
+                    {isCoAdmin && (
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
+                        <button className="btn btn-secondary btn-sm"
+                          onClick={() => setAddGroupMember({ groupId: g._id, groupName: g.name })}>
+                          ➕ Add Member Manually
+                        </button>
+                        <button className="btn btn-ghost btn-sm"
+                          onClick={async () => {
+                            try {
+                              const newMode = g.joinMode === 'auto' ? 'manual' : 'auto';
+                              await groupsAPI.update(g._id, { joinMode: newMode });
+                              setGroups(prev => prev.map(gr => gr._id === g._id ? { ...gr, joinMode: newMode } : gr));
+                              notify(`Switched to ${newMode === 'auto' ? 'Auto-Accept' : 'Manual Approval'}`, 'ok');
+                            } catch (err) { notify(err.response?.data?.message || 'Failed', 'err'); }
+                          }}>
+                          {g.joinMode === 'auto' ? '🔒 Switch to Manual Approval' : '⚡ Switch to Auto-Accept'}
+                        </button>
+                        <button className="btn btn-danger btn-sm"
+                          onClick={() => {
+                            if (window.confirm(`Delete group "${g.name}"? This cannot be undone.`)) {
+                              groupsAPI.delete(g._id)
+                                .then(() => {
+                                  setGroups(prev => prev.filter(gr => gr._id !== g._id));
+                                  notify(`Group "${g.name}" deleted`, 'info');
+                                })
+                                .catch(err => notify(err.response?.data?.message || 'Failed to delete', 'err'));
+                            }
+                          }}>
+                          🗑 Delete Group
+                        </button>
+                      </div>
+                    )}
+
                     {myMember?.status === 'pending' && (
                       <div style={{ marginTop: 8, background: 'var(--yellow-light)', border: '1px solid #fcd34d', borderRadius: 7, padding: '8px 12px', fontSize: 12, color: 'var(--yellow)' }}>
                         ⏳ Your join request is pending approval.
+                      </div>
+                    )}
+
+                    {/* Exit Group button — only for approved members, not for admin */}
+                    {myMember?.status === 'approved' && myMember?.role !== 'admin' && (
+                      <div style={{ marginTop: 12 }}>
+                        <button
+                          className="btn btn-danger btn-sm"
+                          onClick={() => {
+                            if (window.confirm(`Are you sure you want to leave "${g.name}"? You will need to rejoin using the group link.`)) {
+                             groupsAPI.removeMember(g._id, String(user._id))
+                                .then(() => {
+                                  setGroups(prev => prev.filter(gr => gr._id !== g._id));
+                                  setMeetings(prev => prev.filter(m => String(m.group) !== String(g._id)));
+                                  notify(`You have left "${g.name}" and been removed from its meetings`, 'info');
+                                })
+                                .catch(err => notify(err.response?.data?.message || 'Failed to leave group', 'err'));
+                            }
+                          }}>
+                          🚪 Leave Group
+                        </button>
                       </div>
                     )}
                   </div>
@@ -444,11 +789,15 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
           )}
 
           {/* ── SETTINGS ── */}
-          {panel === 'settings' && (
+           {panel === 'settings' && (
             <div>
               <div className="page-head"><div className="page-title">⚙️ Settings</div></div>
               <div className="card">
-                <div className="card-title" style={{ marginBottom: 8 }}>🔐 Change Password</div>
+                <div className="card-title" style={{ marginBottom: 8 }}>👤 Profile</div>
+                <ProfileSettings user={user} notify={notify} onUpdated={(updated) => onProfileUpdate?.(updated)} />
+              </div>
+              <div className="card">
+                <div className="card-title" style={{ marginBottom: 8 }}>🔐 Change Password</div> 
                 <p style={{ fontSize: 13, color: 'var(--gray5)', marginBottom: 16 }}>
                   A 6-digit OTP will be sent to your email for verification.
                 </p>
@@ -465,7 +814,34 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
       {showChangePassword && (
         <ChangePasswordModal onClose={() => setShowChangePassword(false)} forced={false} notify={notify} />
       )}
-      {liveNotif && (
+      {addGroupMember && (
+        <AddGroupMemberModal
+          groupId={addGroupMember.groupId}
+          onAdded={(updatedGroup) => setGroups(prev => prev.map(g => g._id === updatedGroup._id ? updatedGroup : g))}
+          onClose={() => setAddGroupMember(null)}
+          notify={notify}
+        />
+      )}
+        
+        {addParticipantMeeting && (() => {
+        const grp = groups.find(g => String(g._id) === String(addParticipantMeeting.group));
+        const groupMembers = grp
+          ? grp.members.filter(mm => mm.status === 'approved' && mm.user).map(mm => ({ _id: String(mm.user._id || mm.user), name: mm.user.name, email: mm.user.email, timezone: mm.user.timezone }))
+          : [];
+        const existingParticipantIds = (addParticipantMeeting.invitedParticipants || []).map(p => String(p._id || p));
+        return (
+          <AddParticipantToMeetingModal
+            meetingId={addParticipantMeeting._id}
+            existingParticipantIds={existingParticipantIds}
+            groupMembers={groupMembers}
+            onAdded={(updatedMeeting) => setMeetings(prev => prev.map(mm => mm._id === updatedMeeting._id ? updatedMeeting : mm))}
+            onClose={() => setAddParticipantMeeting(null)}
+            notify={notify}
+          />
+        );
+      })()}
+
+     {liveNotif && (
         <div style={{ position: 'fixed', bottom: 24, right: 24, width: 300, background: '#fff', border: '1.5px solid var(--blue-mid)', borderRadius: 12, padding: 16, boxShadow: '0 8px 30px rgba(0,0,0,0.12)', zIndex: 1000 }}>
           <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>🔔 {liveNotif.title}</div>
           <div style={{ fontSize: 12, color: 'var(--gray5)' }}>{liveNotif.message}</div>
@@ -473,5 +849,38 @@ export default function ParticipantDashboard({ user, onLogout, notify, socket })
         </div>
       )}
     </>
+  );
+}
+
+function ProfileSettings({ user, notify, onUpdated }) {
+  const [name, setName] = useState(user.name || '');
+  const [loading, setLoading] = useState(false);
+
+  const save = async () => {
+    if (!name.trim()) { notify('Name cannot be empty', 'err'); return; }
+    setLoading(true);
+    try {
+      const { authAPI } = await import('../utils/api');
+      const { data } = await authAPI.updateProfile({ name: name.trim() });
+      notify('Name updated ✅ — it will now show everywhere', 'ok');
+      onUpdated?.(data);
+    } catch (err) {
+      notify(err.response?.data?.message || 'Failed to update name', 'err');
+    } finally { setLoading(false); }
+  };
+
+  return (
+    <div>
+      <div className="form-grid">
+        <div className="fg full">
+          <label>Full Name</label>
+          <input value={name} onChange={e => setName(e.target.value)} placeholder="Your full name" />
+        </div>
+      </div>
+      <hr className="divider" />
+      <button className="btn btn-primary btn-sm" onClick={save} disabled={loading || name.trim() === user.name}>
+        {loading ? '⏳ Saving...' : '💾 Save Name'}
+      </button>
+    </div>
   );
 }

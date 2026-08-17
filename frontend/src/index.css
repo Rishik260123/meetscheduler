@@ -375,3 +375,170 @@ textarea { resize: vertical; min-height: 72px; }
 .rsvp-already.active, .rsvp-already:hover { background: var(--teal); color: #fff; border-color: var(--teal); }
 
 @keyframes slideUp { from { transform: translateY(20px); opacity: 0; } to { transform: translateY(0); opacity: 1; } }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   RESPONSIVE / MOBILE LAYOUT
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* Hamburger menu button — hidden on desktop, shown on mobile */
+.mobile-menu-btn {
+  display: none;
+  background: none;
+  border: none;
+  font-size: 22px;
+  cursor: pointer;
+  padding: 6px 10px;
+  color: var(--gray7);
+  border-radius: 8px;
+}
+.mobile-menu-btn:hover { background: var(--gray1); }
+
+/* Overlay behind mobile sidebar */
+.sidebar-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.4);
+  z-index: 399;
+}
+
+/* ── Tablet (≤1024px) ───────────────────────────────────────────────────── */
+@media (max-width: 1024px) {
+  .sidebar { width: 195px; padding: 16px 8px; }
+  .content { padding: 20px 18px; }
+  .stats-grid { grid-template-columns: repeat(2, 1fr); }
+  .charts-grid { grid-template-columns: 1fr; }
+  .form-grid { grid-template-columns: 1fr; }
+}
+
+/* ── Mobile (≤768px) ────────────────────────────────────────────────────── */
+@media (max-width: 768px) {
+  html, body { overflow-x: hidden; }
+
+  /* Topbar becomes a compact wrapping bar */
+  .topbar {
+    padding: 0 12px;
+    height: auto;
+    min-height: 56px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .mobile-menu-btn { display: inline-flex; align-items: center; order: -1; }
+  .logo { font-size: 16px; flex-shrink: 0; }
+  .topbar-ist {
+    margin-left: 0;
+    order: 5;
+    font-size: 11px;
+    padding: 4px 10px;
+  }
+  .topbar-user { display: none; }
+  .badge-indigo, .badge-blue { font-size: 10px; padding: 3px 8px; }
+
+  /* Sidebar becomes an off-canvas drawer */
+  .layout { display: block; min-height: calc(100vh - 56px); }
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    height: 100vh;
+    width: 240px;
+    max-width: 80vw;
+    z-index: 400;
+    transform: translateX(-100%);
+    transition: transform 0.25s ease;
+    box-shadow: 4px 0 20px rgba(0,0,0,0.15);
+    padding-top: 64px;
+  }
+  .sidebar.mobile-open { transform: translateX(0); }
+  .sidebar-overlay.mobile-open { display: block; }
+
+  .content { padding: 14px 12px; width: 100%; }
+
+  /* Stat cards stack to single column */
+  .stats-grid { grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+  .stat-card { padding: 14px; }
+  .stat-num { font-size: 22px; }
+  .stat-icon, .stat-card > div:last-child { font-size: 22px !important; top: 10px; right: 10px; }
+
+  /* Forms stack to single column */
+  .form-grid { grid-template-columns: 1fr; gap: 10px; }
+  .fg.full { grid-column: auto; }
+
+  /* Cards get tighter padding */
+  .card { padding: 14px; margin-bottom: 12px; border-radius: 12px; }
+  .card-head { flex-wrap: wrap; gap: 8px; }
+  .card-title { font-size: 14px; }
+
+  /* Meeting cards — meta wraps cleanly, actions wrap and shrink */
+  .meeting-card { padding: 14px 14px 14px 18px; }
+  .mc-meta { gap: 10px; margin-left: 0; }
+  .mc-meta-item { font-size: 11px; }
+  .mc-actions { margin-left: 0; gap: 6px; }
+  .mc-actions .btn { font-size: 11px; padding: 6px 10px; }
+  .mc-title { font-size: 14px; flex-wrap: wrap; gap: 6px; }
+
+  /* Buttons generally smaller on mobile */
+  .btn { font-size: 12px; padding: 7px 12px; }
+  .btn-sm { font-size: 11px; padding: 6px 10px; }
+  .btn-xs { font-size: 10px; padding: 4px 8px; }
+
+  /* Page headers */
+  .page-title { font-size: 18px; }
+  .page-sub { font-size: 12px; }
+
+  /* Modals — full width with margin on mobile */
+  .modal-overlay { padding: 12px; align-items: flex-end; }
+  .modal {
+    max-width: 100% !important;
+    width: 100%;
+    max-height: 90vh;
+    border-radius: 16px 16px 0 0;
+  }
+  .modal-body { padding: 16px; }
+  .modal-head { padding: 14px 16px; }
+  .modal-title { font-size: 14px; }
+
+  /* Charts stack vertically and shrink height */
+  .charts-grid { grid-template-columns: 1fr; gap: 12px; }
+  .chart-box { padding: 12px; }
+  .chart-wrap { height: 220px !important; }
+
+  /* Timezone world clock grid */
+  .tz-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+  .tz-card { padding: 10px; }
+  .tz-time { font-size: 16px; }
+
+  /* Auth pages */
+  .auth-page { padding: 16px; }
+  .auth-box { padding: 24px 20px; max-width: 100%; }
+  .auth-logo { font-size: 22px; }
+
+  /* Group / participant list items */
+  .p-item { flex-wrap: wrap; gap: 8px; padding: 10px; }
+  .p-info { min-width: 140px; }
+
+  /* Live notification toast — full width on mobile */
+  div[style*="position: fixed"][style*="bottom: 24px"][style*="right: 24px"] {
+    left: 12px !important;
+    right: 12px !important;
+    width: auto !important;
+    bottom: 12px !important;
+  }
+}
+
+/* ── Small phones (≤400px) ─────────────────────────────────────────────── */
+@media (max-width: 400px) {
+  .stats-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat-num { font-size: 19px; }
+  .stat-lbl { font-size: 10px; }
+  .logo { font-size: 14px; }
+  .mc-actions { flex-direction: column; align-items: stretch; }
+  .mc-actions .btn, .mc-actions > div { width: 100%; }
+  .tz-grid { grid-template-columns: 1fr 1fr; }
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}

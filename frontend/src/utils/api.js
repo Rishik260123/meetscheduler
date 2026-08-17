@@ -12,12 +12,31 @@ API.interceptors.request.use((config) => {
 
 export const authAPI = {
   register: (d) => API.post('/auth/register', d),
-  forgotPasswordOtp: (email) => API.post('/auth/forgot-password', { email }),
-  resetPasswordOtp: (email, otp, newPassword) => API.post('/auth/reset-password-otp', { email, otp, newPassword }),
+  forgotPasswordOtp: (email, role) =>
+    API.post('/auth/forgot-password', {
+        email,
+        role
+    }),
+  resetPasswordOtp: (
+    email,
+    otp,
+    newPassword,
+    role
+) =>
+    API.post('/auth/reset-password-otp', {
+        email,
+        otp,
+        newPassword,
+        role
+    }),
   sendOtp: () => API.post('/auth/send-otp'),
   verifyOtpChange: (otp, newPassword) => API.post('/auth/verify-otp-change', { otp, newPassword }),
   login: (d) => API.post('/auth/login', d),
-  forgotPassword: (email) => API.post('/auth/forgot-password', { email }),
+  forgotPassword: (email, role) =>
+    API.post('/auth/forgot-password', {
+        email,
+        role
+    }),
   resetPassword: (token, password) => API.post(`/auth/reset-password/${token}`, { password }),
   me: () => API.get('/auth/me'),
   updateProfile: (d) => API.put('/auth/profile', d),
@@ -49,6 +68,10 @@ export const meetingsAPI = {
   checkClash: (d) => API.post('/meetings/check-clash', d),
   resend: (id) => API.post(`/meetings/${id}/resend`),
   reschedule: (id, newDate, newTime, reason) => API.put(`/meetings/${id}/reschedule`, { newDate, newTime, reason }),
+  // ── Poll methods ──────────────────────────────────────────────────────────
+  submitPollVote: (meetingId, votes) => API.put(`/meetings/${meetingId}/poll-vote`, { votes }),
+  getPollResults: (meetingId) => API.get(`/meetings/${meetingId}/poll-results`),
+  finalizePoll: (meetingId, slotId) => API.post(`/meetings/${meetingId}/finalize-poll`, { slotId }),
 };
 
 export const agendaAPI = {

@@ -80,8 +80,8 @@ router.post('/personal/:meetingId', protect, async (req, res) => {
                     <td style="padding:8px;color:#d97706;font-size:13px;font-weight:700">🕐 Your Local Time</td>
                     <td style="padding:8px;font-size:14px;font-weight:800;color:#d97706">${localTime}<br/><span style="font-size:11px;color:#64748b;font-weight:400">${tzLabel}</span></td>
                   </tr>
-                  <tr style="border-top:1px solid #fde68a"><td style="padding:7px 0;color:#64748b;font-size:13px">⏱ Duration</td><td style="font-weight:600;font-size:13px">${meeting.duration} minutes</td></tr>
-                  <tr style="border-top:1px solid #fde68a"><td style="padding:7px 0;color:#64748b;font-size:13px">📡 Platform</td><td style="font-weight:600;font-size:13px">${meeting.platform}</td></tr>
+                  
+                  
                   ${meeting.link ? `<tr style="border-top:1px solid #fde68a"><td style="padding:7px 0;color:#64748b;font-size:13px">🔗 Join Link</td><td><a href="${meeting.link}" style="color:#2563eb;font-weight:700">${meeting.link}</a></td></tr>` : ''}
                 </table>
               </div>
